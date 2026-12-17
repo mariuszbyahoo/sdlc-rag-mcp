@@ -194,6 +194,34 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(fake_server.run_transports, ["stdio"])
 
+    def test_triage_logs_and_autofix_handle_gemini_triage_error_gracefully(self) -> None:
+        from sdlc_rag_mcp.gemini_client import GeminiTriageError
+
+        class _FailingGeminiClient:
+            def triage_error_groups(self, *_args, **_kwargs) -> str:
+                raise GeminiTriageError("API key AIzaSySecretKey12345678901234567890 is invalid")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            profiles_dir, _ = self._build_demo_workspace(root)
+            service = SdlcRagService(
+                profiles_dir=profiles_dir,
+                runbook_store=RunbookStore(root / ".cache" / "runbook.db"),
+                gemini_client=_FailingGeminiClient(),  # type: ignore[arg-type]
+                chroma_dir=root / ".cache" / "chroma",
+            )
+            triage_out = service.triage_logs("demo", limit_files=1)
+            with self.subTest(case="triage_fallback_header"):
+                self.assertIn("Detected error groups:", triage_out)
+                self.assertIn("[GEMINI TRIAGE UNAVAILABLE]", triage_out)
+            with self.subTest(case="triage_redacts_secret_in_error"):
+                self.assertNotIn("AIzaSySecretKey12345678901234567890", triage_out)
+
+            autofix_out = service.run_autofix_cycle("demo", dry_run=True)
+            with self.subTest(case="autofix_dry_run_succeeds_with_fallback"):
+                self.assertIn("## AutoFix Dry-Run Plan (demo)", autofix_out)
+                self.assertIn("[GEMINI TRIAGE UNAVAILABLE]", autofix_out)
+
 
 if __name__ == "__main__":
     unittest.main()

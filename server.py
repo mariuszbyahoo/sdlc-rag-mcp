@@ -24,7 +24,7 @@ from sdlc_rag_mcp.autofix import (
 )
 from sdlc_rag_mcp.config import ProjectProfile, load_project_profile
 from sdlc_rag_mcp.db_auditor import run_readonly_audit
-from sdlc_rag_mcp.gemini_client import GeminiTriageClient
+from sdlc_rag_mcp.gemini_client import GeminiTriageClient, GeminiTriageError
 from sdlc_rag_mcp.log_parser import ParsedErrorGroup, parse_and_group_logs
 from sdlc_rag_mcp.rag.config import DevRagConfig
 from sdlc_rag_mcp.rag.indexer import ProjectIndexer
@@ -86,6 +86,8 @@ class SdlcRagService:
         rag_retriever_factory: Callable[[DevRagConfig], Any] | None = None,
     ) -> None:
         self._profiles_dir = Path(profiles_dir)
+        if gemini_client is None:
+            _load_local_env(_REPO_ROOT / ".env")
         self._runbook_store = runbook_store or RunbookStore(DEFAULT_RUNBOOK_DB_PATH)
         self._gemini_client = gemini_client or GeminiTriageClient()
         self._chroma_dir = Path(chroma_dir)
@@ -173,8 +175,18 @@ class SdlcRagService:
             [g.signature for g in groups],
             limit=10,
         )
-        triage_report = self._gemini_client.triage_error_groups(groups, runbook_hits)
-        return f"{header}\n\n{triage_report}"
+        try:
+            triage_report = self._gemini_client.triage_error_groups(groups, runbook_hits)
+            return f"{header}\n\n{triage_report}"
+        except GeminiTriageError as exc:
+            safe_error = redact_sensitive_text(str(exc))
+            lines = [header]
+            if runbook_hits:
+                lines.append("\nMatched Runbook Resolutions:")
+                for hit in runbook_hits:
+                    lines.append(f"- {hit.signature}: {hit.fix_summary}")
+            lines.append(f"\n[GEMINI TRIAGE UNAVAILABLE] {safe_error}")
+            return "\n".join(lines)
 
     def query_project_state(self, project: str, preset_or_sql: str) -> str:
         """Run a read-only SQL preset or SELECT query against the project's state DB."""

@@ -113,7 +113,10 @@ class AutoFixRunner:
     def run(self) -> str:
         """Execute either dry-run planning or a bounded live autofix cycle."""
         triage_summary = self._diagnostics.triage_recent_logs(limit_files=3)
-        rag_hits = self._code_context.search_project_context(triage_summary[:300], top_k=3)
+        try:
+            rag_hits = self._code_context.search_project_context(triage_summary[:300], top_k=3)
+        except Exception as exc:
+            rag_hits = f"[RAG CONTEXT UNAVAILABLE] {redact_sensitive_text(str(exc))}"
 
         if self._config.dry_run:
             return (
