@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
-from error_triage.redactor import redact_sensitive_text
+from sdlc_rag_mcp.redactor import redact_sensitive_text
 
 ErrorCategory = Literal[
     "http_4xx",

@@ -1,4 +1,4 @@
-"""Reusable AI SRE and log-triage MCP package."""
+"""Modular SDLC RAG and AI Engineering MCP package."""
 
 from __future__ import annotations
 

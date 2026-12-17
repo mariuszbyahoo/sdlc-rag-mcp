@@ -14,10 +14,10 @@ _SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from error_triage.db_auditor import ReadOnlyViolationError, run_readonly_audit
-from error_triage.gemini_client import GeminiTriageClient, GeminiTriageError
-from error_triage.log_parser import ParsedErrorGroup
-from error_triage.runbook import RunbookEntry, RunbookStore
+from sdlc_rag_mcp.db_auditor import ReadOnlyViolationError, run_readonly_audit
+from sdlc_rag_mcp.gemini_client import GeminiTriageClient, GeminiTriageError
+from sdlc_rag_mcp.log_parser import ParsedErrorGroup
+from sdlc_rag_mcp.runbook import RunbookEntry, RunbookStore
 
 
 class TestRunbookStore(unittest.TestCase):
@@ -136,7 +136,7 @@ class TestGeminiTriageClient(unittest.TestCase):
             text="## Top Blocker\nRate limit hit."
         )
 
-        with patch("error_triage.gemini_client.genai.Client", return_value=mock_client) as client_cls:
+        with patch("sdlc_rag_mcp.gemini_client.genai.Client", return_value=mock_client) as client_cls:
             triage_client = GeminiTriageClient(
                 api_key="test-key-not-used-over-network",
                 model="gemini-2.5-flash",

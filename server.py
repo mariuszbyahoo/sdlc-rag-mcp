@@ -14,14 +14,14 @@ _SRC_DIR = _REPO_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from error_triage.config import ProjectProfile, load_project_profile
-from error_triage.db_auditor import run_readonly_audit
-from error_triage.gemini_client import GeminiTriageClient
-from error_triage.log_parser import ParsedErrorGroup, parse_and_group_logs
-from error_triage.redactor import redact_sensitive_text
-from error_triage.runbook import RunbookStore
+from sdlc_rag_mcp.config import ProjectProfile, load_project_profile
+from sdlc_rag_mcp.db_auditor import run_readonly_audit
+from sdlc_rag_mcp.gemini_client import GeminiTriageClient
+from sdlc_rag_mcp.log_parser import ParsedErrorGroup, parse_and_group_logs
+from sdlc_rag_mcp.redactor import redact_sensitive_text
+from sdlc_rag_mcp.runbook import RunbookStore
 
-MCP_SERVER_NAME = "error-triage-mcp"
+MCP_SERVER_NAME = "sdlc-rag-mcp"
 DEFAULT_PROFILES_DIR = _REPO_ROOT / "profiles"
 DEFAULT_RUNBOOK_DB_PATH = _REPO_ROOT / ".cache" / "runbook.db"
 
@@ -57,7 +57,7 @@ def _format_groups_summary(project_name: str, groups: Sequence[ParsedErrorGroup]
     return "\n".join(lines)
 
 
-class ErrorTriageService:
+class SdlcRagService:
     """Application facade orchestrating profiles, logs, SQLite audits, runbook, and Gemini."""
 
     def __init__(
@@ -189,11 +189,11 @@ def _resolve_mcp_server_class() -> type[Any]:
 
 def create_mcp_server(
     *,
-    service: ErrorTriageService | None = None,
+    service: SdlcRagService | None = None,
     fastmcp_cls: type[Any] | None = None,
 ) -> Any:
-    """Create and configure the ``error-triage-mcp`` server with 5 SRE tools."""
-    active_service = service or ErrorTriageService()
+    """Create and configure the ``sdlc-rag-mcp`` server with SRE triage tools."""
+    active_service = service or SdlcRagService()
     server_cls = fastmcp_cls if fastmcp_cls is not None else _resolve_mcp_server_class()
     mcp = server_cls(MCP_SERVER_NAME)
 
@@ -256,12 +256,12 @@ def create_mcp_server(
 
 def main(
     *,
-    service: ErrorTriageService | None = None,
+    service: SdlcRagService | None = None,
     server_factory: Callable[..., Any] = create_mcp_server,
 ) -> int:
-    """Start the ``error-triage-mcp`` FastMCP server over stdio."""
+    """Start the ``sdlc-rag-mcp`` FastMCP server over stdio."""
     _load_local_env(_REPO_ROOT / ".env")
-    server = server_factory(service=service or ErrorTriageService())
+    server = server_factory(service=service or SdlcRagService())
     server.run(transport="stdio")
     return 0
 

@@ -17,11 +17,11 @@ if str(_REPO_ROOT) not in sys.path:
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from error_triage.config import load_project_profile
-from error_triage.db_auditor import ReadOnlyViolationError, run_readonly_audit
-from error_triage.log_parser import ParsedErrorGroup
-from error_triage.runbook import RunbookEntry, RunbookStore
-from server import ErrorTriageService, create_mcp_server, main
+from sdlc_rag_mcp.config import load_project_profile
+from sdlc_rag_mcp.db_auditor import ReadOnlyViolationError, run_readonly_audit
+from sdlc_rag_mcp.log_parser import ParsedErrorGroup
+from sdlc_rag_mcp.runbook import RunbookEntry, RunbookStore
+from server import SdlcRagService, create_mcp_server, main
 
 
 class _FakeFastMCP:
@@ -191,14 +191,14 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
 
             runbook_store = RunbookStore(root / ".cache" / "runbook.db")
             fake_gemini = _FakeGeminiClient()
-            service = ErrorTriageService(
+            service = SdlcRagService(
                 profiles_dir=profiles_dir,
                 runbook_store=runbook_store,
                 gemini_client=fake_gemini,  # type: ignore[arg-type]
             )
             server = create_mcp_server(service=service, fastmcp_cls=_FakeFastMCP)
 
-            self.assertEqual(server.name, "error-triage-mcp")
+            self.assertEqual(server.name, "sdlc-rag-mcp")
             self.assertEqual(
                 set(server.tools.keys()),
                 {
@@ -266,15 +266,15 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
             self.assertIn("TestRegression", test_out)
 
     def test_create_mcp_server_with_installed_sdk_and_main_stdio(self) -> None:
-        service = ErrorTriageService(
+        service = SdlcRagService(
             profiles_dir=_REPO_ROOT / "profiles",
             runbook_store=RunbookStore(Path("/tmp/unused-runbook.db")),
             gemini_client=_FakeGeminiClient(),  # type: ignore[arg-type]
         )
         sdk_server = create_mcp_server(service=service)
-        self.assertEqual(sdk_server.name, "error-triage-mcp")
+        self.assertEqual(sdk_server.name, "sdlc-rag-mcp")
 
-        fake_server = _FakeFastMCP("error-triage-mcp")
+        fake_server = _FakeFastMCP("sdlc-rag-mcp")
         rc = main(service=service, server_factory=lambda **_kw: fake_server)
         self.assertEqual(rc, 0)
         self.assertEqual(fake_server.run_transports, ["stdio"])

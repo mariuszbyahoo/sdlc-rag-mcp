@@ -12,9 +12,9 @@ _SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from error_triage.config import ProfileConfigError, ProjectProfile, load_project_profile
-from error_triage.log_parser import ParsedErrorGroup, parse_and_group_logs
-from error_triage.redactor import redact_sensitive_text
+from sdlc_rag_mcp.config import ProfileConfigError, ProjectProfile, load_project_profile
+from sdlc_rag_mcp.log_parser import ParsedErrorGroup, parse_and_group_logs
+from sdlc_rag_mcp.redactor import redact_sensitive_text
 
 
 class TestProjectProfileConfig(unittest.TestCase):

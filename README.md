@@ -1,16 +1,16 @@
-# `error-triage-mcp`
+# `sdlc-rag-mcp`
 
-Generic, reusable **AI SRE / Log Triage MCP server** powered by **FastMCP** (`stdio`) and **Gemini** (`google-genai`), with `job-hunter` (`../job-hunter`) configured as the first project profile.
+Modular **SDLC RAG & AI Engineering MCP server** powered by **FastMCP** (`stdio`), embedded **ChromaDB**, and **Gemini** (`google-genai`), supporting multiple repositories via YAML profiles (`profiles/<project>.yaml`) with `job-hunter` (`../job-hunter`) preconfigured.
 
 ## Architecture
 
-- `src/error_triage/config.py` — `ProjectProfile` frozen dataclass and YAML profile loader (`profiles/<project>.yaml`).
-- `src/error_triage/redactor.py` — deterministic secret & PII masker (`AIza...`, `sk-...`, `Bearer ...`, `Authorization` headers, cookies/tokens, and emails) applied before any text is sent to Gemini or saved to the runbook.
-- `src/error_triage/log_parser.py` — multi-line log parser, category classifier (`http_4xx`, `http_5xx`, `rate_limit_429`, `timeout`, `cloudflare`, `guardrail`, `exception`, `warning`), and signature fingerprinter so duplicate failures do not flood LLM context.
-- `src/error_triage/runbook.py` — SQLite-backed runbook store (`.cache/runbook.db`) recording and matching root causes and fix summaries.
-- `src/error_triage/db_auditor.py` — strictly read-only SQLite auditor (`file:...?mode=ro` + `PRAGMA query_only = ON` + AST/keyword guard rejecting mutating SQL).
-- `src/error_triage/gemini_client.py` — `GeminiTriageClient` wrapping `google-genai` with mandatory pre-call redaction.
-- `server.py` — FastMCP stdio server (`MCPServer` / `FastMCP` fallback) exposing 5 SRE tools.
+- `src/sdlc_rag_mcp/config.py` — `ProjectProfile` frozen dataclass and YAML profile loader (`profiles/<project>.yaml`).
+- `src/sdlc_rag_mcp/redactor.py` — deterministic secret & PII masker (`AIza...`, `sk-...`, `Bearer ...`, `Authorization` headers, cookies/tokens, and emails) applied before any text is sent to Gemini or saved to the runbook.
+- `src/sdlc_rag_mcp/log_parser.py` — multi-line log parser, category classifier (`http_4xx`, `http_5xx`, `rate_limit_429`, `timeout`, `cloudflare`, `guardrail`, `exception`, `warning`), and signature fingerprinter so duplicate failures do not flood LLM context.
+- `src/sdlc_rag_mcp/runbook.py` — SQLite-backed runbook store (`.cache/runbook.db`) recording and matching root causes and fix summaries.
+- `src/sdlc_rag_mcp/db_auditor.py` — strictly read-only SQLite auditor (`file:...?mode=ro` + `PRAGMA query_only = ON` + AST/keyword guard rejecting mutating SQL).
+- `src/sdlc_rag_mcp/gemini_client.py` — `GeminiTriageClient` wrapping `google-genai` with mandatory pre-call redaction.
+- `server.py` — FastMCP stdio server (`MCPServer` / `FastMCP` fallback) exposing SDLC engineering & triage tools.
 
 ## Exposed MCP Tools
 
@@ -25,31 +25,18 @@ Generic, reusable **AI SRE / Log Triage MCP server** powered by **FastMCP** (`st
 Requires **Python 3.11+**.
 
 ```zsh
-cd error-triage-mcp
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
-python -m unittest discover -s tests -v
+cd sdlc-rag-mcp && python3.12 -m venv .venv && source .venv/bin/activate && pip install --upgrade pip && pip install -r requirements.txt && python -m unittest discover -s tests -v
 ```
 
 ## Antigravity MCP Configuration (`~/.gemini/config/mcp_config.json`)
 
-Register `error-triage-mcp` alongside `job-hunter-dev-rag`:
-
 ```json
 {
   "mcpServers": {
-    "job-hunter-dev-rag": {
-      "command": "/Users/mariuszbudzisz/dev/job-hunter/.venv/bin/python",
+    "sdlc-rag-mcp": {
+      "command": "/Users/mariuszbudzisz/dev/sdlc-rag-mcp/.venv/bin/python",
       "args": [
-        "/Users/mariuszbudzisz/dev/job-hunter/tools/dev_rag_mcp.py"
-      ]
-    },
-    "error-triage-mcp": {
-      "command": "/Users/mariuszbudzisz/dev/error-triage-mcp/.venv/bin/python",
-      "args": [
-        "/Users/mariuszbudzisz/dev/error-triage-mcp/server.py"
+        "/Users/mariuszbudzisz/dev/sdlc-rag-mcp/server.py"
       ],
       "env": {
         "GEMINI_API_KEY": "YOUR_GEMINI_API_KEY",

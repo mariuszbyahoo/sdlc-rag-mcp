@@ -9,9 +9,9 @@ from typing import Any
 from google import genai
 from google.genai import types
 
-from error_triage.log_parser import ParsedErrorGroup
-from error_triage.redactor import redact_sensitive_text
-from error_triage.runbook import RunbookEntry
+from sdlc_rag_mcp.log_parser import ParsedErrorGroup
+from sdlc_rag_mcp.redactor import redact_sensitive_text
+from sdlc_rag_mcp.runbook import RunbookEntry
 
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
