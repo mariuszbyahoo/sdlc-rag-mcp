@@ -207,6 +207,9 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
                     "suggest_fix_with_context",
                     "generate_regression_test",
                     "record_resolution",
+                    "search_project",
+                    "summarize_log_issues",
+                    "reindex_project",
                 },
             )
 

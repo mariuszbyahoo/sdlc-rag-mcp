@@ -1,4 +1,4 @@
-"""FastMCP stdio server exposing AI SRE log-triage, SQLite audit, and runbook tools."""
+"""FastMCP stdio server exposing multi-project SDLC RAG and AI SRE triage tools."""
 
 from __future__ import annotations
 
@@ -18,12 +18,18 @@ from sdlc_rag_mcp.config import ProjectProfile, load_project_profile
 from sdlc_rag_mcp.db_auditor import run_readonly_audit
 from sdlc_rag_mcp.gemini_client import GeminiTriageClient
 from sdlc_rag_mcp.log_parser import ParsedErrorGroup, parse_and_group_logs
+from sdlc_rag_mcp.rag.config import DevRagConfig
+from sdlc_rag_mcp.rag.indexer import ProjectIndexer
+from sdlc_rag_mcp.rag.log_analyzer import format_log_summary, summarize_log_issues as analyze_log_issues
+from sdlc_rag_mcp.rag.retriever import DevRetriever, format_results
+from sdlc_rag_mcp.rag.store import ChromaDevStore
 from sdlc_rag_mcp.redactor import redact_sensitive_text
 from sdlc_rag_mcp.runbook import RunbookStore
 
 MCP_SERVER_NAME = "sdlc-rag-mcp"
 DEFAULT_PROFILES_DIR = _REPO_ROOT / "profiles"
 DEFAULT_RUNBOOK_DB_PATH = _REPO_ROOT / ".cache" / "runbook.db"
+DEFAULT_CHROMA_DIR = _REPO_ROOT / ".cache" / "dev_rag_chroma"
 
 
 def _load_local_env(env_path: Path) -> None:
@@ -58,7 +64,7 @@ def _format_groups_summary(project_name: str, groups: Sequence[ParsedErrorGroup]
 
 
 class SdlcRagService:
-    """Application facade orchestrating profiles, logs, SQLite audits, runbook, and Gemini."""
+    """Application facade orchestrating project profiles, RAG indexing/search, logs, SQLite audits, runbook, and Gemini."""
 
     def __init__(
         self,
@@ -66,13 +72,85 @@ class SdlcRagService:
         profiles_dir: Path = DEFAULT_PROFILES_DIR,
         runbook_store: RunbookStore | None = None,
         gemini_client: GeminiTriageClient | None = None,
+        chroma_dir: Path = DEFAULT_CHROMA_DIR,
+        rag_store_factory: Callable[[DevRagConfig], ChromaDevStore] | None = None,
+        rag_indexer_factory: Callable[[DevRagConfig], Any] | None = None,
+        rag_retriever_factory: Callable[[DevRagConfig], Any] | None = None,
     ) -> None:
         self._profiles_dir = Path(profiles_dir)
         self._runbook_store = runbook_store or RunbookStore(DEFAULT_RUNBOOK_DB_PATH)
         self._gemini_client = gemini_client or GeminiTriageClient()
+        self._chroma_dir = Path(chroma_dir)
+        self._rag_store_factory = rag_store_factory
+        self._rag_indexer_factory = rag_indexer_factory
+        self._rag_retriever_factory = rag_retriever_factory
+        self._rag_stores: dict[str, ChromaDevStore] = {}
 
     def _load_profile(self, project: str) -> ProjectProfile:
         return load_project_profile(self._profiles_dir, project)
+
+    def _build_rag_config(self, profile: ProjectProfile) -> DevRagConfig:
+        return DevRagConfig.from_profile(profile, chroma_dir=self._chroma_dir)
+
+    def _get_rag_store(self, rag_config: DevRagConfig) -> ChromaDevStore:
+        collection_key = rag_config.collection_name
+        if collection_key not in self._rag_stores:
+            if self._rag_store_factory is not None:
+                self._rag_stores[collection_key] = self._rag_store_factory(rag_config)
+            else:
+                self._rag_stores[collection_key] = ChromaDevStore(
+                    chroma_dir=rag_config.resolved_chroma_dir(),
+                    collection_name=rag_config.collection_name,
+                )
+        return self._rag_stores[collection_key]
+
+    def _get_rag_indexer(self, rag_config: DevRagConfig) -> Any:
+        if self._rag_indexer_factory is not None:
+            return self._rag_indexer_factory(rag_config)
+        return ProjectIndexer(config=rag_config, store=self._get_rag_store(rag_config))
+
+    def _get_rag_retriever(self, rag_config: DevRagConfig) -> Any:
+        if self._rag_retriever_factory is not None:
+            return self._rag_retriever_factory(rag_config)
+        return DevRetriever(store=self._get_rag_store(rag_config))
+
+    def search_project(
+        self,
+        project: str,
+        query: str,
+        source_types: list[str] | None = None,
+        top_k: int = 6,
+    ) -> str:
+        """Search indexed code, tests, docs, and logs for ``project`` with symbol-aware reranking."""
+        profile = self._load_profile(project)
+        rag_config = self._build_rag_config(profile)
+        results = self._get_rag_retriever(rag_config).search(
+            query,
+            source_types=source_types,
+            top_k=top_k,
+        )
+        return format_results(results)
+
+    def summarize_log_issues(self, project: str, limit_files: int = 5) -> str:
+        """Deterministically summarize dead domains, Cloudflare hits, API errors, and totals for ``project``."""
+        profile = self._load_profile(project)
+        effective_limit = min(max(1, int(limit_files)), profile.max_log_files)
+        summary = analyze_log_issues(profile.logs_dir, limit_files=effective_limit)
+        return format_log_summary(summary, project_name=profile.name)
+
+    def reindex_project(self, project: str) -> str:
+        """Run incremental SHA-256 sync into the isolated ChromaDB collection for ``project``."""
+        profile = self._load_profile(project)
+        rag_config = self._build_rag_config(profile)
+        stats = self._get_rag_indexer(rag_config).index()
+        return (
+            f"Reindex complete (project={profile.name}, collection={rag_config.collection_name}): "
+            f"files_scanned={stats.files_scanned}, "
+            f"added={stats.chunks_added}, "
+            f"updated={stats.chunks_updated}, "
+            f"deleted={stats.chunks_deleted}, "
+            f"unchanged={stats.chunks_unchanged}"
+        )
 
     def triage_logs(self, project: str, limit_files: int = 3) -> str:
         """Parse recent logs for ``project``, match runbook entries, and triage via Gemini."""
@@ -192,10 +270,35 @@ def create_mcp_server(
     service: SdlcRagService | None = None,
     fastmcp_cls: type[Any] | None = None,
 ) -> Any:
-    """Create and configure the ``sdlc-rag-mcp`` server with SRE triage tools."""
+    """Create and configure the ``sdlc-rag-mcp`` server with 8 SDLC RAG & SRE tools."""
     active_service = service or SdlcRagService()
     server_cls = fastmcp_cls if fastmcp_cls is not None else _resolve_mcp_server_class()
     mcp = server_cls(MCP_SERVER_NAME)
+
+    @mcp.tool()
+    def search_project(
+        project: str,
+        query: str,
+        source_types: list[str] | None = None,
+        top_k: int = 6,
+    ) -> str:
+        """Search indexed code, tests, docs, and logs for a configured project."""
+        return active_service.search_project(
+            project=project,
+            query=query,
+            source_types=source_types,
+            top_k=top_k,
+        )
+
+    @mcp.tool()
+    def summarize_log_issues(project: str, limit_files: int = 5) -> str:
+        """Deterministically summarize dead domains, Cloudflare hits, API errors, and run totals."""
+        return active_service.summarize_log_issues(project=project, limit_files=limit_files)
+
+    @mcp.tool()
+    def reindex_project(project: str) -> str:
+        """Incrementally re-index a configured project's code, tests, docs, and logs into ChromaDB."""
+        return active_service.reindex_project(project=project)
 
     @mcp.tool()
     def triage_logs(project: str, limit_files: int = 3) -> str:

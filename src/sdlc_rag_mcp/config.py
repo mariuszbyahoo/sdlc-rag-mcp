@@ -9,6 +9,8 @@ from typing import Any
 import yaml
 
 DEFAULT_MAX_LOG_FILES = 5
+DEFAULT_RAG_INCLUDE_DIRS: tuple[str, ...] = ("src", "tests")
+DEFAULT_RAG_INCLUDE_FILES: tuple[str, ...] = ("docs/SYSTEM_REFERENCE.md", "AGENTS.md")
 
 
 class ProfileConfigError(ValueError):
@@ -17,7 +19,7 @@ class ProfileConfigError(ValueError):
 
 @dataclass(frozen=True)
 class ProjectProfile:
-    """Validated project profile describing logs, state DB, docs, and SQL presets."""
+    """Validated project profile describing logs, state DB, docs, RAG scope, and SQL presets."""
 
     name: str
     project_root: Path
@@ -26,6 +28,9 @@ class ProjectProfile:
     docs_path: Path | None = None
     max_log_files: int = DEFAULT_MAX_LOG_FILES
     allowed_sql_presets: dict[str, str] = field(default_factory=dict)
+    rag_collection_name: str | None = None
+    rag_include_dirs: tuple[str, ...] = DEFAULT_RAG_INCLUDE_DIRS
+    rag_include_files: tuple[str, ...] = DEFAULT_RAG_INCLUDE_FILES
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
@@ -55,6 +60,21 @@ class ProjectProfile:
                 raise ProfileConfigError(f"SQL preset '{key}' must be a non-empty SQL string.")
             normalized_presets[key.strip()] = sql.strip()
         object.__setattr__(self, "allowed_sql_presets", normalized_presets)
+
+        if self.rag_collection_name is not None:
+            cleaned_col = str(self.rag_collection_name).strip()
+            object.__setattr__(self, "rag_collection_name", cleaned_col or None)
+
+        object.__setattr__(
+            self,
+            "rag_include_dirs",
+            tuple(str(d).strip() for d in self.rag_include_dirs if str(d).strip()),
+        )
+        object.__setattr__(
+            self,
+            "rag_include_files",
+            tuple(str(f).strip() for f in self.rag_include_files if str(f).strip()),
+        )
 
 
 def _validate_project_name(project_name: str) -> str:
@@ -90,6 +110,26 @@ def _resolve_optional_path(raw_value: Any, *, base_dir: Path, field_name: str) -
     if isinstance(raw_value, str) and not raw_value.strip():
         return None
     return _resolve_path(raw_value, base_dir=base_dir, field_name=field_name)
+
+
+def _normalize_str_sequence(
+    raw_value: Any,
+    *,
+    default: tuple[str, ...],
+    field_name: str,
+) -> tuple[str, ...]:
+    if raw_value is None:
+        return default
+    if not isinstance(raw_value, (list, tuple)):
+        raise ProfileConfigError(f"Profile field '{field_name}' must be a list of strings.")
+    cleaned: list[str] = []
+    for item in raw_value:
+        if not isinstance(item, str) or not item.strip():
+            raise ProfileConfigError(
+                f"Profile field '{field_name}' entries must be non-empty strings."
+            )
+        cleaned.append(item.strip())
+    return tuple(cleaned)
 
 
 def load_project_profile(profiles_dir: Path, project_name: str) -> ProjectProfile:
@@ -141,6 +181,22 @@ def load_project_profile(profiles_dir: Path, project_name: str) -> ProjectProfil
             f"Profile {profile_path} field 'allowed_sql_presets' must be a mapping."
         )
 
+    raw_rag_collection = data.get("rag_collection_name")
+    if raw_rag_collection is not None and not isinstance(raw_rag_collection, str):
+        raise ProfileConfigError(
+            f"Profile {profile_path} field 'rag_collection_name' must be a string."
+        )
+    rag_include_dirs = _normalize_str_sequence(
+        data.get("rag_include_dirs"),
+        default=DEFAULT_RAG_INCLUDE_DIRS,
+        field_name="rag_include_dirs",
+    )
+    rag_include_files = _normalize_str_sequence(
+        data.get("rag_include_files"),
+        default=DEFAULT_RAG_INCLUDE_FILES,
+        field_name="rag_include_files",
+    )
+
     return ProjectProfile(
         name=raw_name.strip(),
         project_root=project_root,
@@ -149,4 +205,7 @@ def load_project_profile(profiles_dir: Path, project_name: str) -> ProjectProfil
         docs_path=docs_path,
         max_log_files=max_log_files,
         allowed_sql_presets=raw_presets,
+        rag_collection_name=raw_rag_collection.strip() if isinstance(raw_rag_collection, str) else None,
+        rag_include_dirs=rag_include_dirs,
+        rag_include_files=rag_include_files,
     )
