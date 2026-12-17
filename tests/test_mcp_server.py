@@ -111,6 +111,8 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
                     "run_autofix_cycle",
                     "get_run_report",
                     "run_job_hunter",
+                    "record_domain_hint",
+                    "learn_from_open_tab",
                 },
             )
 

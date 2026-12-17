@@ -35,6 +35,8 @@ DEFAULT_IGNORED_FILES: frozenset[str] = frozenset(
         ".env",
         "candidate.json",
         "cv.txt",
+        "vault.key",
+        "credentials.enc",
     }
 )
 DEFAULT_IGNORED_SUFFIXES: frozenset[str] = frozenset(
@@ -43,6 +45,8 @@ DEFAULT_IGNORED_SUFFIXES: frozenset[str] = frozenset(
         ".db",
         ".sqlite",
         ".sqlite3",
+        ".key",
+        ".enc",
         ".pyc",
         ".pyo",
         ".png",

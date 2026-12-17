@@ -24,6 +24,11 @@ from sdlc_rag_mcp.autofix import (
 )
 from sdlc_rag_mcp.config import ProjectProfile, load_project_profile
 from sdlc_rag_mcp.db_auditor import run_readonly_audit
+from sdlc_rag_mcp.domain_playbook import (
+    DEFAULT_PLAYBOOK_PATH,
+    learn_from_open_tab as learn_tab_playbook,
+    record_domain_hint as save_domain_hint,
+)
 from sdlc_rag_mcp.gemini_client import GeminiTriageClient, GeminiTriageError
 from sdlc_rag_mcp.job_runner import parse_run_report, run_job_hunter_process
 from sdlc_rag_mcp.log_parser import ParsedErrorGroup, parse_and_group_logs
@@ -323,6 +328,40 @@ class SdlcRagService:
         )
         return json.dumps(result, indent=2)
 
+    def record_domain_hint(
+        self,
+        domain: str,
+        requires_login: bool | None = None,
+        note: str = "",
+        project: str = "job-hunter",
+    ) -> str:
+        """Persist a redacted per-domain playbook hint into ``.cache/domain_playbooks.json``."""
+        profile = self._load_profile(project)
+        playbook_path = profile.project_root / DEFAULT_PLAYBOOK_PATH
+        entry = save_domain_hint(
+            domain,
+            requires_login=requires_login,
+            note=note,
+            playbook_path=playbook_path,
+        )
+        return json.dumps(entry, indent=2)
+
+    def learn_from_open_tab(
+        self,
+        cdp_url: str = "http://127.0.0.1:9222",
+        domain: str = "",
+        project: str = "job-hunter",
+    ) -> str:
+        """Inspect an open CDP Chrome tab's structure and record non-sensitive domain hints."""
+        profile = self._load_profile(project)
+        playbook_path = profile.project_root / DEFAULT_PLAYBOOK_PATH
+        result = learn_tab_playbook(
+            cdp_url=cdp_url,
+            domain=domain,
+            playbook_path=playbook_path,
+        )
+        return json.dumps(result, indent=2)
+
 
 def _resolve_mcp_server_class() -> type[Any]:
     """Import ``MCPServer`` (mcp >= 2.x) with fallback to ``FastMCP`` (mcp 1.x)."""
@@ -349,7 +388,7 @@ def create_mcp_server(
     service: SdlcRagService | None = None,
     fastmcp_cls: type[Any] | None = None,
 ) -> Any:
-    """Create and configure the ``sdlc-rag-mcp`` server with 11 SDLC RAG & SRE tools."""
+    """Create and configure the ``sdlc-rag-mcp`` server with 13 SDLC RAG & SRE tools."""
     active_service = service or SdlcRagService()
     server_cls = fastmcp_cls if fastmcp_cls is not None else _resolve_mcp_server_class()
     mcp = server_cls(MCP_SERVER_NAME)
@@ -466,6 +505,34 @@ def create_mcp_server(
             target_matches=target_matches,
             max_evaluations=max_evaluations,
             evaluate_only=evaluate_only,
+        )
+
+    @mcp.tool()
+    def record_domain_hint(
+        domain: str,
+        requires_login: bool | None = None,
+        note: str = "",
+        project: str = "job-hunter",
+    ) -> str:
+        """Record a redacted per-domain application hint in the local domain playbook."""
+        return active_service.record_domain_hint(
+            domain=domain,
+            requires_login=requires_login,
+            note=note,
+            project=project,
+        )
+
+    @mcp.tool()
+    def learn_from_open_tab(
+        cdp_url: str = "http://127.0.0.1:9222",
+        domain: str = "",
+        project: str = "job-hunter",
+    ) -> str:
+        """Inspect an open CDP Chrome tab's structure and record non-sensitive domain hints."""
+        return active_service.learn_from_open_tab(
+            cdp_url=cdp_url,
+            domain=domain,
+            project=project,
         )
 
     return mcp
