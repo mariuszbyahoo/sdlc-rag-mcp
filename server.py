@@ -25,6 +25,7 @@ from sdlc_rag_mcp.autofix import (
 from sdlc_rag_mcp.config import ProjectProfile, load_project_profile
 from sdlc_rag_mcp.db_auditor import run_readonly_audit
 from sdlc_rag_mcp.gemini_client import GeminiTriageClient, GeminiTriageError
+from sdlc_rag_mcp.job_runner import parse_run_report, run_job_hunter_process
 from sdlc_rag_mcp.log_parser import ParsedErrorGroup, parse_and_group_logs
 from sdlc_rag_mcp.rag.config import DevRagConfig
 from sdlc_rag_mcp.rag.indexer import ProjectIndexer
@@ -297,6 +298,31 @@ class SdlcRagService:
         )
         return runner.run()
 
+    def get_run_report(self, project: str = "job-hunter", log_file: str = "latest") -> str:
+        """Deterministically parse a project run log into a compact JSON report."""
+        profile = self._load_profile(project)
+        report = parse_run_report(profile.logs_dir, log_file=log_file)
+        return json.dumps(report, indent=2)
+
+    def run_job_hunter(
+        self,
+        project: str = "job-hunter",
+        discover: bool = True,
+        target_matches: int = 10,
+        max_evaluations: int = 50,
+        evaluate_only: bool = False,
+    ) -> str:
+        """Run job-hunter synchronously with suppressed output and return a compact JSON report."""
+        profile = self._load_profile(project)
+        result = run_job_hunter_process(
+            profile,
+            discover=discover,
+            target_matches=target_matches,
+            max_evaluations=max_evaluations,
+            evaluate_only=evaluate_only,
+        )
+        return json.dumps(result, indent=2)
+
 
 def _resolve_mcp_server_class() -> type[Any]:
     """Import ``MCPServer`` (mcp >= 2.x) with fallback to ``FastMCP`` (mcp 1.x)."""
@@ -323,7 +349,7 @@ def create_mcp_server(
     service: SdlcRagService | None = None,
     fastmcp_cls: type[Any] | None = None,
 ) -> Any:
-    """Create and configure the ``sdlc-rag-mcp`` server with 8 SDLC RAG & SRE tools."""
+    """Create and configure the ``sdlc-rag-mcp`` server with 11 SDLC RAG & SRE tools."""
     active_service = service or SdlcRagService()
     server_cls = fastmcp_cls if fastmcp_cls is not None else _resolve_mcp_server_class()
     mcp = server_cls(MCP_SERVER_NAME)
@@ -418,6 +444,28 @@ def create_mcp_server(
             project=project,
             dry_run=dry_run,
             max_attempts=max_attempts,
+        )
+
+    @mcp.tool()
+    def get_run_report(project: str = "job-hunter", log_file: str = "latest") -> str:
+        """Deterministically parse a project run log into a compact JSON report."""
+        return active_service.get_run_report(project=project, log_file=log_file)
+
+    @mcp.tool()
+    def run_job_hunter(
+        project: str = "job-hunter",
+        discover: bool = True,
+        target_matches: int = 10,
+        max_evaluations: int = 50,
+        evaluate_only: bool = False,
+    ) -> str:
+        """Run job-hunter synchronously with suppressed output and return a compact JSON report."""
+        return active_service.run_job_hunter(
+            project=project,
+            discover=discover,
+            target_matches=target_matches,
+            max_evaluations=max_evaluations,
+            evaluate_only=evaluate_only,
         )
 
     return mcp

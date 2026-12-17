@@ -109,6 +109,8 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
                     "summarize_log_issues",
                     "reindex_project",
                     "run_autofix_cycle",
+                    "get_run_report",
+                    "run_job_hunter",
                 },
             )
 
