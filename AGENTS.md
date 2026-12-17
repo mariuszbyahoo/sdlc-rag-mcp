@@ -30,3 +30,11 @@
   - Call `query_project_state(project, preset_or_sql)` with named presets or read-only `SELECT`/`WITH` queries to inspect target SQLite state.
   - Pair `search_project` with `suggest_fix_with_context` and `generate_regression_test` for grounded fixes and offline `unittest` drafts.
   - After fixing a root cause and verifying tests pass, call `record_resolution` to persist the resolution in `.cache/runbook.db` and `reindex_project(project)` to keep the project's ChromaDB collection current.
+
+## Closed-Loop SDLC Workflow (`sdlc-rag-mcp`)
+- **Closed-Loop SDLC Protocol (Mandatory for bugs, runtime issues, and features):**
+  1. **Diagnose:** On runtime failures, run `summarize_log_issues(project)` / `triage_logs(project)` (and `query_project_state` when inspecting SQLite state).
+  2. **Locate:** Always call `search_project(project, query, top_k=3..6)` before editing instead of scanning whole directories.
+  3. **Preview / AutoFix:** For log-driven bugs, run `run_autofix_cycle(project, dry_run=True)` first to propose a minimal exact-match diff and 4-case `subTest` contract test. Run `dry_run=False` on an isolated `autofix/*` branch only after user confirmation (or explicit instruction).
+  4. **Verify:** Run the offline test suite (`python -m unittest discover -s tests -v` or PS tests).
+  5. **Close the Loop:** After a green fix, call `record_resolution(...)` to store the root cause in `.cache/runbook.db`, sync `docs/SYSTEM_REFERENCE.md` + export to `~/dev/AI-dev/RootFolderDocs/`, and call `reindex_project(project)` so ChromaDB stays current.
