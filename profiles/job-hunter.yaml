@@ -1,5 +1,5 @@
 name: job-hunter
-project_root: ../job-hunter
+project_root: ../../job-hunter
 logs_dir: logs
 state_db_path: .cache/seen_opportunities.db
 docs_path: docs/SYSTEM_REFERENCE.md
