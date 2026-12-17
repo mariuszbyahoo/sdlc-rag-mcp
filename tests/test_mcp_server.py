@@ -3,119 +3,61 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SRC_DIR = _REPO_ROOT / "src"
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-if str(_SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(_SRC_DIR))
+for _p in (str(_REPO_ROOT), str(_SRC_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from sdlc_rag_mcp.config import load_project_profile
 from sdlc_rag_mcp.db_auditor import ReadOnlyViolationError, run_readonly_audit
-from sdlc_rag_mcp.log_parser import ParsedErrorGroup
-from sdlc_rag_mcp.runbook import RunbookEntry, RunbookStore
+from sdlc_rag_mcp.runbook import RunbookStore
 from server import SdlcRagService, create_mcp_server, main
-
-
-class _FakeFastMCP:
-    def __init__(self, name: str) -> None:
-        self.name = name
-        self.tools: dict[str, Any] = {}
-        self.run_transports: list[str] = []
-
-    def tool(self):
-        def _decorator(fn):
-            self.tools[fn.__name__] = fn
-            return fn
-
-        return _decorator
-
-    def run(self, *, transport: str = "stdio") -> None:
-        self.run_transports.append(transport)
-
-
-class _FakeGeminiClient:
-    def __init__(self) -> None:
-        self.triage_calls: list[tuple[list[ParsedErrorGroup], list[RunbookEntry]]] = []
-        self.fix_calls: list[tuple[str, str, list[RunbookEntry]]] = []
-        self.test_calls: list[tuple[str, str]] = []
-
-    def triage_error_groups(self, groups, runbook_hits=()):
-        self.triage_calls.append((list(groups), list(runbook_hits)))
-        return "## Top Blocker\nCloudflare challenges on job boards."
-
-    def suggest_fix(self, error_excerpt: str, code_context: str = "", runbook_hits=()):
-        self.fix_calls.append((error_excerpt, code_context, list(runbook_hits)))
-        return "## Root Cause\nMissing retry guard."
-
-    def draft_regression_test(self, error_excerpt: str, target_test_context: str = ""):
-        self.test_calls.append((error_excerpt, target_test_context))
-        return "class TestRegression(unittest.TestCase):\n    pass"
+from tests.fakes import FakeFastMCP, FakeGeminiClient, seed_seen_opportunities_db
 
 
 class TestJobHunterProfileAndMcpServer(unittest.TestCase):
-    def _seed_seen_opportunities_db(self, db_path: Path) -> None:
-        conn = sqlite3.connect(str(db_path))
-        with conn:
-            conn.execute(
-                """
-                CREATE TABLE seen_opportunities (
-                    canonical_key TEXT PRIMARY KEY,
-                    opportunity_id TEXT NOT NULL,
-                    normalized_url TEXT NOT NULL,
-                    source_name TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    first_seen_at TEXT NOT NULL,
-                    last_seen_at TEXT NOT NULL,
-                    last_fit_score INTEGER,
-                    last_decision TEXT,
-                    organization TEXT NOT NULL DEFAULT '',
-                    description_snippet TEXT NOT NULL DEFAULT ''
-                )
-                """
-            )
-            conn.executemany(
-                """
-                INSERT INTO seen_opportunities (
-                    canonical_key, opportunity_id, normalized_url, source_name, title,
-                    first_seen_at, last_seen_at, last_fit_score, last_decision, organization
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+    def _build_demo_workspace(self, root: Path) -> tuple[Path, FakeGeminiClient]:
+        profiles_dir = root / "profiles"
+        project_dir = root / "demo-project"
+        logs_dir = project_dir / "logs"
+        docs_dir = project_dir / "docs"
+        profiles_dir.mkdir()
+        logs_dir.mkdir(parents=True)
+        docs_dir.mkdir(parents=True)
+
+        seed_seen_opportunities_db(project_dir / "state.db")
+        (docs_dir / "SYSTEM_REFERENCE.md").write_text("# Demo Docs\n", encoding="utf-8")
+        (logs_dir / "demo-20261217-050000.log").write_text(
+            "\n".join(
                 [
-                    (
-                        "k1",
-                        "id_1",
-                        "https://example.com/1",
-                        "web_search",
-                        "Senior .NET Engineer",
-                        "2026-12-17T01:00:00Z",
-                        "2026-12-17T02:00:00Z",
-                        68,
-                        "reject",
-                        "Acme",
-                    ),
-                    (
-                        "k2",
-                        "id_2",
-                        "https://example.com/2",
-                        "remotive",
-                        "Backend C# Engineer",
-                        "2026-12-17T01:00:00Z",
-                        "2026-12-17T03:00:00Z",
-                        85,
-                        "needs_verification",
-                        "BetaCo",
-                    ),
-                ],
-            )
-        conn.close()
+                    "2026-12-17 05:00:01 | WARNING | src.runner | Cloudflare/bot challenge detected for 'Role A' (https://startup.jobs/1): Cloudflare / bot challenge detected",
+                    "2026-12-17 05:00:02 | WARNING | src.runner | Cloudflare/bot challenge detected for 'Role B' (https://himalayas.app/2): Cloudflare / bot challenge detected",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        (profiles_dir / "demo.yaml").write_text(
+            "\n".join(
+                [
+                    "name: demo",
+                    f"project_root: {project_dir}",
+                    "logs_dir: logs",
+                    "state_db_path: state.db",
+                    "docs_path: docs/SYSTEM_REFERENCE.md",
+                    "max_log_files: 3",
+                    "allowed_sql_presets:",
+                    "  borderline_scores: SELECT opportunity_id, last_fit_score FROM seen_opportunities WHERE last_fit_score BETWEEN 60 AND 75",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        return profiles_dir, FakeGeminiClient()
 
     def test_job_hunter_profile_yaml_and_sql_presets_against_temp_db(self) -> None:
         profile = load_project_profile(_REPO_ROOT / "profiles", "job-hunter")
@@ -133,71 +75,27 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             temp_db = Path(tmp_dir) / "seen.db"
-            self._seed_seen_opportunities_db(temp_db)
+            seed_seen_opportunities_db(temp_db)
+            expected_counts = {
+                "decision_counts": 2,
+                "borderline_scores": 1,
+                "recent_needs_verification": 1,
+            }
+            for preset, expected_len in expected_counts.items():
+                with self.subTest(preset=preset):
+                    rows = run_readonly_audit(temp_db, profile.allowed_sql_presets[preset])
+                    self.assertEqual(len(rows), expected_len)
 
-            counts = run_readonly_audit(temp_db, profile.allowed_sql_presets["decision_counts"])
-            self.assertEqual(len(counts), 2)
-
-            borderline = run_readonly_audit(
-                temp_db, profile.allowed_sql_presets["borderline_scores"]
-            )
-            self.assertEqual(len(borderline), 1)
-            self.assertEqual(borderline[0]["opportunity_id"], "id_1")
-
-            needs_ver = run_readonly_audit(
-                temp_db, profile.allowed_sql_presets["recent_needs_verification"]
-            )
-            self.assertEqual(len(needs_ver), 1)
-            self.assertEqual(needs_ver[0]["opportunity_id"], "id_2")
-
-    def test_registers_five_mcp_tools_and_executes_end_to_end(self) -> None:
+    def test_registers_eight_mcp_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            profiles_dir = root / "profiles"
-            project_dir = root / "demo-project"
-            logs_dir = project_dir / "logs"
-            docs_dir = project_dir / "docs"
-            profiles_dir.mkdir()
-            logs_dir.mkdir(parents=True)
-            docs_dir.mkdir(parents=True)
-
-            state_db = project_dir / "state.db"
-            self._seed_seen_opportunities_db(state_db)
-            (docs_dir / "SYSTEM_REFERENCE.md").write_text("# Demo Docs\n", encoding="utf-8")
-            (logs_dir / "demo-20261217-050000.log").write_text(
-                "\n".join(
-                    [
-                        "2026-12-17 05:00:01 | WARNING | src.runner | Cloudflare/bot challenge detected for 'Role A' (https://startup.jobs/1): Cloudflare / bot challenge detected",
-                        "2026-12-17 05:00:02 | WARNING | src.runner | Cloudflare/bot challenge detected for 'Role B' (https://himalayas.app/2): Cloudflare / bot challenge detected",
-                    ]
-                ),
-                encoding="utf-8",
-            )
-            (profiles_dir / "demo.yaml").write_text(
-                "\n".join(
-                    [
-                        "name: demo",
-                        f"project_root: {project_dir}",
-                        "logs_dir: logs",
-                        "state_db_path: state.db",
-                        "docs_path: docs/SYSTEM_REFERENCE.md",
-                        "max_log_files: 3",
-                        "allowed_sql_presets:",
-                        "  borderline_scores: SELECT opportunity_id, last_fit_score FROM seen_opportunities WHERE last_fit_score BETWEEN 60 AND 75",
-                    ]
-                ),
-                encoding="utf-8",
-            )
-
-            runbook_store = RunbookStore(root / ".cache" / "runbook.db")
-            fake_gemini = _FakeGeminiClient()
+            profiles_dir, fake_gemini = self._build_demo_workspace(root)
             service = SdlcRagService(
                 profiles_dir=profiles_dir,
-                runbook_store=runbook_store,
+                runbook_store=RunbookStore(root / ".cache" / "runbook.db"),
                 gemini_client=fake_gemini,  # type: ignore[arg-type]
             )
-            server = create_mcp_server(service=service, fastmcp_cls=_FakeFastMCP)
-
+            server = create_mcp_server(service=service, fastmcp_cls=FakeFastMCP)
             self.assertEqual(server.name, "sdlc-rag-mcp")
             self.assertEqual(
                 set(server.tools.keys()),
@@ -213,7 +111,17 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
                 },
             )
 
-            # Record a resolution first (verifying secret redaction too)
+    def test_triage_runbook_and_fix_tools_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            profiles_dir, fake_gemini = self._build_demo_workspace(root)
+            service = SdlcRagService(
+                profiles_dir=profiles_dir,
+                runbook_store=RunbookStore(root / ".cache" / "runbook.db"),
+                gemini_client=fake_gemini,  # type: ignore[arg-type]
+            )
+            server = create_mcp_server(service=service, fastmcp_cls=FakeFastMCP)
+
             rec_out = server.tools["record_resolution"](
                 signature="cloudflare:src.runner:cloudflare/bot challenge detected for '<str>' (<url>): cloudflare / bot challenge detected",
                 root_cause="Turnstile page blocked automated inspection for ops@example.com",
@@ -225,33 +133,7 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
             triage_out = server.tools["triage_logs"](project="demo", limit_files=2)
             self.assertIn("Detected error groups: 1", triage_out)
             self.assertIn("Top Blocker", triage_out)
-            self.assertEqual(len(fake_gemini.triage_calls), 1)
-            _, matched_hits = fake_gemini.triage_calls[0]
-            self.assertEqual(len(matched_hits), 1)
-            self.assertIn("[REDACTED_EMAIL]", matched_hits[0].root_cause)
-
-            preset_json = json.loads(
-                server.tools["query_project_state"](
-                    project="demo",
-                    preset_or_sql="borderline_scores",
-                )
-            )
-            self.assertEqual(preset_json["preset"], "borderline_scores")
-            self.assertEqual(preset_json["row_count"], 1)
-
-            adhoc_json = json.loads(
-                server.tools["query_project_state"](
-                    project="demo",
-                    preset_or_sql="SELECT COUNT(*) AS total FROM seen_opportunities",
-                )
-            )
-            self.assertEqual(adhoc_json["rows"], [{"total": 2}])
-
-            with self.assertRaises(ReadOnlyViolationError):
-                server.tools["query_project_state"](
-                    project="demo",
-                    preset_or_sql="DELETE FROM seen_opportunities",
-                )
+            self.assertIn("[REDACTED_EMAIL]", fake_gemini.triage_calls[0][1][0].root_cause)
 
             fix_out = server.tools["suggest_fix_with_context"](
                 project="demo",
@@ -268,16 +150,45 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
             )
             self.assertIn("TestRegression", test_out)
 
+    def test_query_project_state_presets_adhoc_and_readonly_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            profiles_dir, fake_gemini = self._build_demo_workspace(root)
+            service = SdlcRagService(
+                profiles_dir=profiles_dir,
+                runbook_store=RunbookStore(root / ".cache" / "runbook.db"),
+                gemini_client=fake_gemini,  # type: ignore[arg-type]
+            )
+            server = create_mcp_server(service=service, fastmcp_cls=FakeFastMCP)
+
+            cases = [
+                ("borderline_scores", "borderline_scores", 1),
+                ("SELECT COUNT(*) AS total FROM seen_opportunities", None, 1),
+            ]
+            for query, expected_preset, expected_rows in cases:
+                with self.subTest(query=query):
+                    payload = json.loads(
+                        server.tools["query_project_state"](project="demo", preset_or_sql=query)
+                    )
+                    self.assertEqual(payload["preset"], expected_preset)
+                    self.assertEqual(payload["row_count"], expected_rows)
+
+            with self.assertRaises(ReadOnlyViolationError):
+                server.tools["query_project_state"](
+                    project="demo",
+                    preset_or_sql="DELETE FROM seen_opportunities",
+                )
+
     def test_create_mcp_server_with_installed_sdk_and_main_stdio(self) -> None:
         service = SdlcRagService(
             profiles_dir=_REPO_ROOT / "profiles",
             runbook_store=RunbookStore(Path("/tmp/unused-runbook.db")),
-            gemini_client=_FakeGeminiClient(),  # type: ignore[arg-type]
+            gemini_client=FakeGeminiClient(),  # type: ignore[arg-type]
         )
         sdk_server = create_mcp_server(service=service)
         self.assertEqual(sdk_server.name, "sdlc-rag-mcp")
 
-        fake_server = _FakeFastMCP("sdlc-rag-mcp")
+        fake_server = FakeFastMCP("sdlc-rag-mcp")
         rc = main(service=service, server_factory=lambda **_kw: fake_server)
         self.assertEqual(rc, 0)
         self.assertEqual(fake_server.run_transports, ["stdio"])

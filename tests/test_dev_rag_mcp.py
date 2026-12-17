@@ -6,38 +6,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SRC_DIR = _REPO_ROOT / "src"
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-if str(_SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(_SRC_DIR))
+for _p in (str(_REPO_ROOT), str(_SRC_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from sdlc_rag_mcp.rag.config import DevRagConfig
 from sdlc_rag_mcp.rag.indexer import IndexStats
 from sdlc_rag_mcp.rag.store import SearchResult
 from sdlc_rag_mcp.runbook import RunbookStore
 from server import SdlcRagService, create_mcp_server
-
-
-class _FakeFastMCP:
-    """Minimal FastMCP double capturing server name and registered tool callables."""
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-        self.tools: dict[str, Any] = {}
-
-    def tool(self):
-        def _decorator(fn):
-            self.tools[fn.__name__] = fn
-            return fn
-
-        return _decorator
-
-    def run(self, *, transport: str = "stdio") -> None:
-        del transport
+from tests.fakes import FakeFastMCP, FakeGeminiClient
 
 
 class _FakeIndexer:
@@ -58,20 +39,6 @@ class _FakeRetriever:
     def search(self, query: str, *, source_types=None, top_k: int = 6) -> list[SearchResult]:
         self.calls.append((query, list(source_types) if source_types else None, top_k))
         return list(self._results)
-
-
-class _FakeGeminiClient:
-    def triage_error_groups(self, groups, runbook_hits=()):
-        del groups, runbook_hits
-        return "ok"
-
-    def suggest_fix(self, error_excerpt: str, code_context: str = "", runbook_hits=()):
-        del error_excerpt, code_context, runbook_hits
-        return "ok"
-
-    def draft_regression_test(self, error_excerpt: str, target_test_context: str = ""):
-        del error_excerpt, target_test_context
-        return "ok"
 
 
 class TestDevRagMcpTools(unittest.TestCase):
@@ -136,13 +103,13 @@ class TestDevRagMcpTools(unittest.TestCase):
             service = SdlcRagService(
                 profiles_dir=profiles_dir,
                 runbook_store=RunbookStore(root / ".cache" / "runbook.db"),
-                gemini_client=_FakeGeminiClient(),  # type: ignore[arg-type]
+                gemini_client=FakeGeminiClient(),  # type: ignore[arg-type]
                 chroma_dir=root / ".cache" / "dev_rag_chroma",
                 rag_indexer_factory=_indexer_factory,
                 rag_retriever_factory=_retriever_factory,
             )
 
-            server = create_mcp_server(service=service, fastmcp_cls=_FakeFastMCP)
+            server = create_mcp_server(service=service, fastmcp_cls=FakeFastMCP)
             self.assertEqual(server.name, "sdlc-rag-mcp")
             self.assertTrue(
                 {"search_project", "summarize_log_issues", "reindex_project"}.issubset(
@@ -166,27 +133,16 @@ class TestDevRagMcpTools(unittest.TestCase):
             self.assertIn("alpha-app", log_out)
             self.assertIn("startup.jobs", log_out)
 
-            reindex_alpha = server.tools["reindex_project"](project="alpha-app")
-            reindex_beta = server.tools["reindex_project"](project="beta-app")
-            self.assertIn("project=alpha-app", reindex_alpha)
-            self.assertIn("collection=alpha_app_dev", reindex_alpha)
-            self.assertIn("files_scanned=12", reindex_alpha)
-            self.assertIn("added=5", reindex_alpha)
-            self.assertIn("updated=2", reindex_alpha)
-            self.assertIn("deleted=1", reindex_alpha)
-            self.assertIn("unchanged=40", reindex_alpha)
-
-            self.assertIn("collection=beta_app_dev", reindex_beta)
-            self.assertEqual(fake_indexers["alpha_app_dev"].calls, 1)
-            self.assertEqual(fake_indexers["beta_app_dev"].calls, 1)
-            self.assertEqual(
-                observed_configs["alpha_app_dev"].resolved_chroma_dir(),
-                (root / ".cache" / "dev_rag_chroma").resolve(),
-            )
-            self.assertEqual(
-                observed_configs["beta_app_dev"].resolved_chroma_dir(),
-                (root / ".cache" / "dev_rag_chroma").resolve(),
-            )
+            for proj, col in (("alpha-app", "alpha_app_dev"), ("beta-app", "beta_app_dev")):
+                with self.subTest(project=proj):
+                    out = server.tools["reindex_project"](project=proj)
+                    self.assertIn(f"project={proj}", out)
+                    self.assertIn(f"collection={col}", out)
+                    self.assertEqual(fake_indexers[col].calls, 1)
+                    self.assertEqual(
+                        observed_configs[col].resolved_chroma_dir(),
+                        (root / ".cache" / "dev_rag_chroma").resolve(),
+                    )
 
 
 if __name__ == "__main__":

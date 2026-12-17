@@ -6,113 +6,17 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
 
-_SRC_DIR = Path(__file__).resolve().parent.parent / "src"
-if str(_SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(_SRC_DIR))
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_SRC_DIR = _REPO_ROOT / "src"
+for _p in (str(_REPO_ROOT), str(_SRC_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from sdlc_rag_mcp.rag.config import DevRagConfig
 from sdlc_rag_mcp.rag.indexer import IndexStats, ProjectIndexer
 from sdlc_rag_mcp.rag.store import ChromaDevStore, SearchResult
-
-
-class _InMemoryChromaCollection:
-    """Minimal in-memory Chroma collection double for fast deterministic offline tests."""
-
-    def __init__(self) -> None:
-        self._records: dict[str, dict[str, Any]] = {}
-        self.upsert_calls: list[list[str]] = []
-        self.delete_calls: list[dict[str, Any]] = []
-
-    def upsert(
-        self,
-        *,
-        ids: list[str],
-        documents: list[str],
-        metadatas: list[dict[str, Any]],
-    ) -> None:
-        self.upsert_calls.append(list(ids))
-        for cid, doc, meta in zip(ids, documents, metadatas):
-            self._records[cid] = {"document": doc, "metadata": dict(meta)}
-
-    def delete(
-        self,
-        *,
-        ids: list[str] | None = None,
-        where: dict[str, Any] | None = None,
-    ) -> None:
-        self.delete_calls.append({"ids": ids, "where": where})
-        if ids is not None:
-            for cid in ids:
-                self._records.pop(cid, None)
-        elif where is not None:
-            to_remove = [
-                cid
-                for cid, rec in self._records.items()
-                if self._matches_where(rec["metadata"], where)
-            ]
-            for cid in to_remove:
-                self._records.pop(cid, None)
-
-    def get(
-        self,
-        *,
-        include: list[str] | None = None,
-        where: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        del include
-        ids: list[str] = []
-        metadatas: list[dict[str, Any]] = []
-        documents: list[str] = []
-        for cid, rec in self._records.items():
-            if where is not None and not self._matches_where(rec["metadata"], where):
-                continue
-            ids.append(cid)
-            metadatas.append(dict(rec["metadata"]))
-            documents.append(rec["document"])
-        return {"ids": ids, "metadatas": metadatas, "documents": documents}
-
-    def query(
-        self,
-        *,
-        query_texts: list[str],
-        n_results: int = 6,
-        where: dict[str, Any] | None = None,
-        include: list[str] | None = None,
-    ) -> dict[str, Any]:
-        del include
-        q_tokens = set(query_texts[0].lower().split())
-        scored: list[tuple[float, str, dict[str, Any]]] = []
-        for cid, rec in self._records.items():
-            if where is not None and not self._matches_where(rec["metadata"], where):
-                continue
-            blob = f"{rec['metadata'].get('symbol', '')} {rec['document']}".lower()
-            hits = sum(1 for tok in q_tokens if tok in blob)
-            distance = 1.0 / (1.0 + hits)
-            scored.append((distance, cid, rec))
-        scored.sort(key=lambda item: (item[0], item[1]))
-        top = scored[:n_results]
-        return {
-            "ids": [[item[1] for item in top]],
-            "documents": [[item[2]["document"] for item in top]],
-            "metadatas": [[dict(item[2]["metadata"]) for item in top]],
-            "distances": [[item[0] for item in top]],
-        }
-
-    def count(self) -> int:
-        return len(self._records)
-
-    @staticmethod
-    def _matches_where(meta: dict[str, Any], where: dict[str, Any]) -> bool:
-        for key, cond in where.items():
-            val = meta.get(key)
-            if isinstance(cond, dict) and "$in" in cond:
-                if val not in cond["$in"]:
-                    return False
-            elif val != cond:
-                return False
-        return True
+from tests.fakes import InMemoryChromaCollection
 
 
 class TestChromaDevStoreAndIndexer(unittest.TestCase):
@@ -147,7 +51,7 @@ class TestChromaDevStoreAndIndexer(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            collection = _InMemoryChromaCollection()
+            collection = InMemoryChromaCollection()
             config = DevRagConfig(project_root=root)
             store = ChromaDevStore(collection=collection)
             indexer = ProjectIndexer(config=config, store=store)
@@ -203,7 +107,7 @@ class TestChromaDevStoreAndIndexer(unittest.TestCase):
             (root / "pw_chrome_profile" / "Cookies").write_text("cookie-secret", encoding="utf-8")
             (root / ".cache" / "seen_opportunities.db").write_bytes(b"sqlite")
 
-            collection = _InMemoryChromaCollection()
+            collection = InMemoryChromaCollection()
             store = ChromaDevStore(collection=collection)
             config = DevRagConfig(
                 project_root=root,
@@ -237,7 +141,7 @@ class TestChromaDevStoreAndIndexer(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            collection = _InMemoryChromaCollection()
+            collection = InMemoryChromaCollection()
             store = ChromaDevStore(collection=collection)
             ProjectIndexer(config=DevRagConfig(project_root=root), store=store).index()
 
