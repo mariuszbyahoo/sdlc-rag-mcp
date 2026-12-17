@@ -14,24 +14,29 @@ from sdlc_rag_mcp.redactor import redact_sensitive_text
 from sdlc_rag_mcp.runbook import RunbookEntry
 
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_FAST_MODEL = "gemini-2.5-flash-lite"
+DEFAULT_PATCH_MODEL = "gemini-2.5-flash"
 
 _TRIAGE_SYSTEM_INSTRUCTION = (
     "You are a senior Site Reliability Engineer triaging application runtime logs. "
-    "Produce a crisp, prioritized markdown report with three sections: "
+    "Be concise and direct with zero fluff. Output a prioritized markdown report with three sections: "
     "1) Top Blocker, 2) Quick Wins, and 3) Noise / Expected Guardrails. "
-    "Reference normalized error signatures, occurrence counts, affected domains, and any matching runbook resolutions."
+    "Reference normalized error signatures, occurrence counts, affected domains, and matching runbook resolutions."
 )
 
 _FIX_SYSTEM_INSTRUCTION = (
     "You are a senior Python/backend SRE diagnosing a runtime failure. "
-    "Provide: 1) Root Cause Analysis, 2) Minimal Patch Plan (concrete, scoped file-level changes), "
+    "Be concise and direct with zero fluff. Provide: "
+    "1) Root Cause Analysis, 2) Minimal Patch Plan (exact minimal diffs, never full-file rewrites), "
     "and 3) Verification Steps. Do not invent unseen code or credentials."
 )
 
 _TEST_SYSTEM_INSTRUCTION = (
     "You are a senior Python QA/SRE engineer writing deterministic regression tests. "
-    "Draft a 100% offline Python `unittest.TestCase` module using mocks and temporary directories "
-    "(zero network calls, zero live API keys) that reproduces and guards against the given failure."
+    "Draft a compact, 100% offline Python `unittest.TestCase` using mocks, temporary directories, "
+    "and table-driven `self.subTest(...)` loops (zero network calls, zero live API keys, zero fluff). "
+    "Cover 4 mandatory contract dimensions: "
+    "1) Happy path, 2) Boundary / edge case, 3) Invalid / empty input, and 4) Security / guardrail behavior (when applicable)."
 )
 
 
@@ -48,20 +53,41 @@ class GeminiTriageClient:
         client: Any | None = None,
         api_key: str | None = None,
         model: str | None = None,
+        fast_model: str | None = None,
+        patch_model: str | None = None,
         temperature: float = 0.2,
     ) -> None:
         self._client = client
         self._api_key = (
             api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")
         ).strip()
-        self._model = (
-            model or os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+        shared_model = (model or os.environ.get("GEMINI_MODEL") or "").strip()
+        self._fast_model = (
+            fast_model
+            or os.environ.get("GEMINI_FAST_MODEL")
+            or shared_model
+            or DEFAULT_FAST_MODEL
         ).strip()
+        self._patch_model = (
+            patch_model
+            or os.environ.get("GEMINI_PATCH_MODEL")
+            or shared_model
+            or DEFAULT_PATCH_MODEL
+        ).strip()
+        self._model = self._patch_model
         self._temperature = temperature
 
     @property
     def model(self) -> str:
         return self._model
+
+    @property
+    def fast_model(self) -> str:
+        return self._fast_model
+
+    @property
+    def patch_model(self) -> str:
+        return self._patch_model
 
     def _get_client(self) -> Any:
         if self._client is None:
@@ -72,13 +98,20 @@ class GeminiTriageClient:
             self._client = genai.Client(api_key=self._api_key)
         return self._client
 
-    def _generate(self, *, system_instruction: str, prompt: str) -> str:
+    def _generate(
+        self,
+        *,
+        system_instruction: str,
+        prompt: str,
+        model: str | None = None,
+    ) -> str:
         safe_system = redact_sensitive_text(system_instruction)
         safe_prompt = redact_sensitive_text(prompt)
+        target_model = (model or self._model).strip()
 
         try:
             response = self._get_client().models.generate_content(
-                model=self._model,
+                model=target_model,
                 contents=safe_prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=safe_system,
@@ -134,6 +167,7 @@ class GeminiTriageClient:
         return self._generate(
             system_instruction=_TRIAGE_SYSTEM_INSTRUCTION,
             prompt=prompt,
+            model=self._fast_model,
         )
 
     def suggest_fix(
@@ -152,6 +186,7 @@ class GeminiTriageClient:
         return self._generate(
             system_instruction=_FIX_SYSTEM_INSTRUCTION,
             prompt=prompt,
+            model=self._patch_model,
         )
 
     def draft_regression_test(
@@ -161,11 +196,12 @@ class GeminiTriageClient:
     ) -> str:
         """Draft a 100% offline ``unittest`` regression test for the failure."""
         prompt = (
-            "Draft a complete, offline Python `unittest` regression test for this failure.\n\n"
+            "Draft a compact, table-driven offline Python `unittest` regression test covering happy path, boundary, invalid/empty input, and security/guardrail.\n\n"
             f"Error Excerpt:\n{error_excerpt.strip()}\n\n"
             f"Target Test / Module Context:\n{(target_test_context or 'Not provided').strip()}\n"
         )
         return self._generate(
             system_instruction=_TEST_SYSTEM_INSTRUCTION,
             prompt=prompt,
+            model=self._fast_model,
         )

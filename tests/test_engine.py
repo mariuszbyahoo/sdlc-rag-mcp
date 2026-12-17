@@ -208,6 +208,51 @@ class TestGeminiTriageClient(unittest.TestCase):
             with self.assertRaises(GeminiTriageError):
                 unconfigured.suggest_fix("TimeoutError: exceeded 30s")
 
+    def test_model_tiering_and_four_case_contract_test_prompt(self) -> None:
+        mock_client = MagicMock()
+        mock_client.models.generate_content.return_value = SimpleNamespace(text="ok")
+
+        with patch.dict(
+            "os.environ",
+            {
+                "GEMINI_FAST_MODEL": "gemini-fast-tier",
+                "GEMINI_PATCH_MODEL": "gemini-patch-tier",
+            },
+            clear=False,
+        ):
+            tiered = GeminiTriageClient(client=mock_client)
+            self.assertEqual(tiered.fast_model, "gemini-fast-tier")
+            self.assertEqual(tiered.patch_model, "gemini-patch-tier")
+
+            tiered.triage_error_groups(
+                [
+                    ParsedErrorGroup(
+                        signature="timeout:src.runner:timeout",
+                        category="timeout",
+                        count=1,
+                        sample_line="TimeoutError",
+                        domains=(),
+                    )
+                ]
+            )
+            self.assertEqual(
+                mock_client.models.generate_content.call_args.kwargs["model"],
+                "gemini-fast-tier",
+            )
+
+            tiered.suggest_fix("TimeoutError: 30s")
+            self.assertEqual(
+                mock_client.models.generate_content.call_args.kwargs["model"],
+                "gemini-patch-tier",
+            )
+
+            tiered.draft_regression_test("TimeoutError: 30s")
+            draft_call = mock_client.models.generate_content.call_args.kwargs
+            self.assertEqual(draft_call["model"], "gemini-fast-tier")
+            sys_inst = draft_call["config"].system_instruction
+            for expected in ("subTest", "Happy path", "Boundary", "Invalid", "Security"):
+                self.assertIn(expected, sys_inst)
+
 
 if __name__ == "__main__":
     unittest.main()
