@@ -1,7 +1,24 @@
+# Secrets & environment
 .env
+.env.*
+!.env.example
+
+# Python virtual environments & caches
 .venv/
-.cache/
+venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Persistent local caches & logs
+.cache/
+logs/
+*.log
 .DS_Store
+
+# Local-only AI agent preferences & system reference
+AGENTS.md
+docs/SYSTEM_REFERENCE.md
