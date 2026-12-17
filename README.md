@@ -11,7 +11,8 @@ Modular **SDLC RAG & AI Engineering MCP server** powered by **FastMCP** (`stdio`
 - `src/sdlc_rag_mcp/db_auditor.py` — strictly read-only SQLite auditor (`file:...?mode=ro` + `PRAGMA query_only = ON` + AST/keyword guard rejecting mutating SQL).
 - `src/sdlc_rag_mcp/gemini_client.py` — `GeminiTriageClient` wrapping `google-genai` with mandatory pre-call redaction.
 - `src/sdlc_rag_mcp/rag/` — profile-driven incremental AST/Markdown/log chunker, embedded ChromaDB persistent store (isolated collection per project under `.cache/dev_rag_chroma/`), symbol-aware hybrid retriever, and deterministic log issue analyzer.
-- `server.py` — FastMCP stdio server (`MCPServer` / `FastMCP` fallback) exposing all 8 SDLC RAG & SRE tools.
+- `src/sdlc_rag_mcp/autofix/` — Semantic Kernel autofix loop (`AutoFixConfig`, `DiagnosticsPlugin`, `CodeContextPlugin`, `CodePatchPlugin`, `VerificationPlugin`, `AutoFixRunner`) with protected-path guardrails, isolated `autofix/*` branches, and compressed test output.
+- `server.py` — FastMCP stdio server (`MCPServer` / `FastMCP` fallback) exposing all 9 SDLC RAG & SRE tools.
 
 ## Exposed MCP Tools
 
@@ -23,6 +24,7 @@ Modular **SDLC RAG & AI Engineering MCP server** powered by **FastMCP** (`stdio`
 6. `suggest_fix_with_context(project: str, error_excerpt: str, code_context: str = "") -> str`
 7. `generate_regression_test(project: str, error_excerpt: str, target_test_context: str = "") -> str`
 8. `record_resolution(signature: str, root_cause: str, fix_summary: str, tags: list[str] | None = None) -> str`
+9. `run_autofix_cycle(project: str, dry_run: bool = True, max_attempts: int = 2) -> str`
 
 ## Setup & Offline Tests
 

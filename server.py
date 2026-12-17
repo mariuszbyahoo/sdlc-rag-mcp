@@ -14,6 +14,14 @@ _SRC_DIR = _REPO_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
+from sdlc_rag_mcp.autofix import (
+    AutoFixConfig,
+    AutoFixRunner,
+    CodeContextPlugin,
+    CodePatchPlugin,
+    DiagnosticsPlugin,
+    VerificationPlugin,
+)
 from sdlc_rag_mcp.config import ProjectProfile, load_project_profile
 from sdlc_rag_mcp.db_auditor import run_readonly_audit
 from sdlc_rag_mcp.gemini_client import GeminiTriageClient
@@ -244,6 +252,39 @@ class SdlcRagService:
             f"(tags=[{tags_text}], recorded_at={entry.recorded_at})."
         )
 
+    def run_autofix_cycle(
+        self,
+        project: str,
+        dry_run: bool = True,
+        max_attempts: int = 2,
+    ) -> str:
+        """Run a dry-run patch plan or bounded Semantic Kernel autofix cycle on an isolated branch."""
+        profile = self._load_profile(project)
+        config = AutoFixConfig(max_attempts=max_attempts, dry_run=dry_run)
+        runner = AutoFixRunner(
+            profile=profile,
+            diagnostics=DiagnosticsPlugin(
+                project_name=profile.name,
+                triage_fn=self.triage_logs,
+                runbook_store=self._runbook_store,
+            ),
+            code_context=CodeContextPlugin(
+                project_name=profile.name,
+                project_root=profile.project_root,
+                search_fn=self.search_project,
+                max_slice_lines=config.max_file_slice_lines,
+            ),
+            code_patch=CodePatchPlugin(project_root=profile.project_root),
+            verification=VerificationPlugin(
+                project_name=profile.name,
+                project_root=profile.project_root,
+                max_test_output_lines=config.max_test_output_lines,
+            ),
+            runbook_store=self._runbook_store,
+            config=config,
+        )
+        return runner.run()
+
 
 def _resolve_mcp_server_class() -> type[Any]:
     """Import ``MCPServer`` (mcp >= 2.x) with fallback to ``FastMCP`` (mcp 1.x)."""
@@ -352,6 +393,19 @@ def create_mcp_server(
             root_cause=root_cause,
             fix_summary=fix_summary,
             tags=tags,
+        )
+
+    @mcp.tool()
+    def run_autofix_cycle(
+        project: str,
+        dry_run: bool = True,
+        max_attempts: int = 2,
+    ) -> str:
+        """Run a dry-run patch plan or bounded Semantic Kernel autofix cycle on an isolated branch."""
+        return active_service.run_autofix_cycle(
+            project=project,
+            dry_run=dry_run,
+            max_attempts=max_attempts,
         )
 
     return mcp

@@ -1,0 +1,213 @@
+"""Semantic Kernel plugins for diagnostics, RAG context, exact patching, and verification."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from sdlc_rag_mcp.autofix.config import is_protected_path
+from sdlc_rag_mcp.redactor import redact_sensitive_text
+from sdlc_rag_mcp.runbook import RunbookStore
+
+try:
+    from semantic_kernel.functions import kernel_function
+except ImportError:  # pragma: no cover - fallback when semantic-kernel is absent in minimal envs
+
+    def kernel_function(*_args: Any, **_kwargs: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        def _decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+            return fn
+
+        return _decorator
+
+
+_FAILED_TEST_RE = re.compile(r"^(?:FAIL|ERROR):\s+(.+)$", re.MULTILINE)
+_RAN_TESTS_RE = re.compile(r"^(Ran \d+ tests? in .+)$", re.MULTILINE)
+
+
+class DiagnosticsPlugin:
+    """Semantic Kernel plugin exposing log triage and runbook lookup."""
+
+    def __init__(
+        self,
+        *,
+        project_name: str,
+        triage_fn: Callable[[str, int], str],
+        runbook_store: RunbookStore,
+    ) -> None:
+        self._project_name = project_name
+        self._triage_fn = triage_fn
+        self._runbook_store = runbook_store
+
+    @kernel_function(name="triage_recent_logs", description="Summarize and prioritize recent project logs.")
+    def triage_recent_logs(self, limit_files: int = 3) -> str:
+        return self._triage_fn(self._project_name, limit_files)
+
+    @kernel_function(name="find_runbook_matches", description="Look up known root causes and fixes in the runbook.")
+    def find_runbook_matches(self, query_or_signature: str, limit: int = 5) -> str:
+        hits = self._runbook_store.find_matching(query_or_signature, limit=limit)
+        if not hits:
+            return "No matching runbook entries found."
+        return "\n".join(
+            f"- {h.signature}: cause={h.root_cause} | fix={h.fix_summary}" for h in hits
+        )
+
+
+class CodeContextPlugin:
+    """Semantic Kernel plugin for bounded RAG search and line-sliced file reads."""
+
+    def __init__(
+        self,
+        *,
+        project_name: str,
+        project_root: Path,
+        search_fn: Callable[[str, str, list[str] | None, int], str],
+        max_slice_lines: int = 120,
+    ) -> None:
+        self._project_name = project_name
+        self._project_root = Path(project_root).resolve()
+        self._search_fn = search_fn
+        self._max_slice_lines = max_slice_lines
+
+    @kernel_function(name="search_project_context", description="Search indexed code, tests, and docs (top_k=3).")
+    def search_project_context(self, query: str, top_k: int = 3) -> str:
+        bounded_k = min(max(1, int(top_k)), 6)
+        return self._search_fn(self._project_name, query, None, bounded_k)
+
+    @kernel_function(name="read_file_slice", description="Read up to 120 lines of a project file.")
+    def read_file_slice(self, rel_path: str, line_start: int = 1, line_end: int = 120) -> str:
+        target = (self._project_root / rel_path).resolve()
+        try:
+            rel = target.relative_to(self._project_root).as_posix()
+        except ValueError as exc:
+            raise ValueError(f"Path escapes project_root: {rel_path}") from exc
+
+        if is_protected_path(rel):
+            raise PermissionError(f"Access to protected path is blocked: {rel}")
+        if not target.is_file():
+            raise FileNotFoundError(f"File not found: {rel}")
+
+        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+        start = max(1, int(line_start))
+        capped_end = min(len(lines), int(line_end), start + self._max_slice_lines - 1)
+        numbered = [f"{idx}: {lines[idx - 1]}" for idx in range(start, capped_end + 1)]
+        return redact_sensitive_text("\n".join(numbered))
+
+
+class CodePatchPlugin:
+    """Semantic Kernel plugin enforcing exact-match, guarded file patching."""
+
+    def __init__(self, *, project_root: Path) -> None:
+        self._project_root = Path(project_root).resolve()
+
+    @kernel_function(name="apply_exact_patch", description="Replace one exact old_text occurrence with new_text.")
+    def apply_exact_patch(self, rel_path: str, old_text: str, new_text: str) -> str:
+        if not old_text:
+            raise ValueError("old_text must be non-empty.")
+
+        target = (self._project_root / rel_path).resolve()
+        try:
+            rel = target.relative_to(self._project_root).as_posix()
+        except ValueError as exc:
+            raise ValueError(f"Path escapes project_root: {rel_path}") from exc
+
+        if is_protected_path(rel):
+            raise PermissionError(f"Refusing to patch protected path: {rel}")
+        if not target.is_file():
+            raise FileNotFoundError(f"Target file not found: {rel}")
+
+        content = target.read_text(encoding="utf-8")
+        occurrences = content.count(old_text)
+        if occurrences == 0:
+            raise ValueError(f"old_text not found in {rel}.")
+        if occurrences > 1:
+            raise ValueError(
+                f"old_text matched {occurrences} times in {rel}; provide more surrounding context."
+            )
+
+        updated = content.replace(old_text, new_text, 1)
+        target.write_text(updated, encoding="utf-8")
+        return f"Patched {rel} (1 exact replacement)."
+
+
+class VerificationPlugin:
+    """Semantic Kernel plugin for compressed offline test runs and git branch/commit/rollback."""
+
+    def __init__(
+        self,
+        *,
+        project_name: str,
+        project_root: Path,
+        max_test_output_lines: int = 80,
+        python_executable: str | None = None,
+        run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    ) -> None:
+        self._project_name = project_name
+        self._project_root = Path(project_root).resolve()
+        self._max_test_output_lines = max_test_output_lines
+        self._python_executable = python_executable or sys.executable
+        self._run_cmd = run_cmd
+
+    def _exec(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        return self._run_cmd(
+            args,
+            cwd=str(self._project_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def compress_test_output(self, raw_output: str, returncode: int) -> str:
+        """Compress verbose unittest output into summary, failed test names, and tail lines."""
+        lines = [line.rstrip() for line in raw_output.splitlines() if line.strip()]
+        ran_match = _RAN_TESTS_RE.search(raw_output)
+        summary = ran_match.group(1) if ran_match else f"exit_code={returncode}"
+        failed = _FAILED_TEST_RE.findall(raw_output)
+        status = "PASS" if returncode == 0 else "FAIL"
+
+        parts = [f"status={status} | {summary}"]
+        if failed:
+            parts.append("failed_tests: " + ", ".join(failed[:10]))
+        if returncode != 0 and lines:
+            tail = lines[-self._max_test_output_lines :]
+            parts.append("\n".join(tail))
+        return "\n".join(parts)
+
+    @kernel_function(name="run_tests", description="Run offline unittest suite and return compressed results.")
+    def run_tests(self) -> tuple[bool, str]:
+        proc = self._exec(
+            [self._python_executable, "-m", "unittest", "discover", "-s", "tests", "-v"]
+        )
+        combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part)
+        return proc.returncode == 0, self.compress_test_output(combined, proc.returncode)
+
+    @kernel_function(name="create_autofix_branch", description="Create an isolated autofix/* git branch.")
+    def create_autofix_branch(self, *, now: datetime | None = None) -> str:
+        stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%d-%H%M%S")
+        slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", self._project_name.strip().lower()).strip("-")
+        branch = f"autofix/{slug or 'project'}-{stamp}"
+        proc = self._exec(["git", "checkout", "-b", branch])
+        if proc.returncode != 0:
+            raise RuntimeError(f"Failed to create branch {branch}: {proc.stderr.strip()}")
+        return branch
+
+    @kernel_function(name="commit_changes", description="Stage and commit verified autofix changes.")
+    def commit_changes(self, message: str) -> str:
+        add_proc = self._exec(["git", "add", "-u"])
+        if add_proc.returncode != 0:
+            raise RuntimeError(f"git add failed: {add_proc.stderr.strip()}")
+        commit_proc = self._exec(["git", "commit", "-m", message])
+        if commit_proc.returncode != 0:
+            raise RuntimeError(f"git commit failed: {commit_proc.stderr.strip()}")
+        return commit_proc.stdout.strip() or f"Committed: {message}"
+
+    @kernel_function(name="rollback_changes", description="Discard uncommitted working tree changes.")
+    def rollback_changes(self) -> str:
+        proc = self._exec(["git", "checkout", "--", "."])
+        if proc.returncode != 0:
+            raise RuntimeError(f"git rollback failed: {proc.stderr.strip()}")
+        return "Rolled back uncommitted changes (git checkout -- .)."
