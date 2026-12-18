@@ -211,3 +211,23 @@ class VerificationPlugin:
         if proc.returncode != 0:
             raise RuntimeError(f"git rollback failed: {proc.stderr.strip()}")
         return "Rolled back uncommitted changes (git checkout -- .)."
+
+    def get_current_branch(self) -> str:
+        """Return the current git branch name (or 'HEAD' if unavailable)."""
+        proc = self._exec(["git", "rev-parse", "--abbrev-ref", "HEAD"])
+        if proc.returncode != 0:
+            return "HEAD"
+        return (proc.stdout or "").strip() or "HEAD"
+
+    def cleanup_autofix_branch(self, branch: str, *, original_branch: str) -> str:
+        """Restore ``original_branch`` and delete empty ``autofix/*`` branch after failure."""
+        notes: list[str] = []
+        if original_branch and original_branch != "HEAD" and original_branch != branch:
+            co_proc = self._exec(["git", "checkout", original_branch])
+            if co_proc.returncode == 0:
+                notes.append(f"restored branch {original_branch}")
+        if branch.startswith("autofix/") and branch != original_branch:
+            del_proc = self._exec(["git", "branch", "-D", branch])
+            if del_proc.returncode == 0:
+                notes.append(f"deleted empty branch {branch}")
+        return ", ".join(notes) if notes else f"kept branch {branch}"
