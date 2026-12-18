@@ -12,7 +12,7 @@ Modular **SDLC RAG & AI Engineering MCP server** powered by **FastMCP** (`stdio`
 - `src/sdlc_rag_mcp/gemini_client.py` — `GeminiTriageClient` wrapping `google-genai` with mandatory pre-call redaction.
 - `src/sdlc_rag_mcp/rag/` — profile-driven incremental AST/Markdown/log chunker, embedded ChromaDB persistent store (isolated collection per project under `.cache/dev_rag_chroma/`), symbol-aware hybrid retriever, and deterministic log issue analyzer.
 - `src/sdlc_rag_mcp/autofix/` — Semantic Kernel autofix loop (`AutoFixConfig`, `DiagnosticsPlugin`, `CodeContextPlugin`, `CodePatchPlugin`, `VerificationPlugin`, `AutoFixRunner`) with protected-path guardrails, isolated `autofix/*` branches, and compressed test output.
-- `server.py` — FastMCP stdio server (`MCPServer` / `FastMCP` fallback) exposing all 9 SDLC RAG & SRE tools.
+- `server.py` — FastMCP stdio server (`MCPServer` / `FastMCP` fallback) exposing all 15 SDLC RAG & SRE tools.
 
 ## Exposed MCP Tools
 
