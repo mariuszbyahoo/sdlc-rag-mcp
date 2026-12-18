@@ -39,6 +39,7 @@ from sdlc_rag_mcp.rag.retriever import DevRetriever, format_results
 from sdlc_rag_mcp.rag.store import ChromaDevStore
 from sdlc_rag_mcp.redactor import redact_sensitive_text
 from sdlc_rag_mcp.runbook import RunbookStore
+from sdlc_rag_mcp.tab_recorder import TabActionRecorder
 
 MCP_SERVER_NAME = "sdlc-rag-mcp"
 DEFAULT_PROFILES_DIR = _REPO_ROOT / "profiles"
@@ -101,6 +102,7 @@ class SdlcRagService:
         self._rag_indexer_factory = rag_indexer_factory
         self._rag_retriever_factory = rag_retriever_factory
         self._rag_stores: dict[str, ChromaDevStore] = {}
+        self._tab_recorder = TabActionRecorder()
 
     def _load_profile(self, project: str) -> ProjectProfile:
         return load_project_profile(self._profiles_dir, project)
@@ -362,6 +364,36 @@ class SdlcRagService:
         )
         return json.dumps(result, indent=2)
 
+    def start_recording_flow(
+        self,
+        cdp_url: str = "http://127.0.0.1:9222",
+        domain: str = "",
+        project: str = "job-hunter",
+    ) -> str:
+        """Attach to open CDP tabs and start recording structural user actions."""
+        profile = self._load_profile(project)
+        playbook_path = profile.project_root / DEFAULT_PLAYBOOK_PATH
+        result = self._tab_recorder.start_recording_flow(
+            cdp_url=cdp_url,
+            domain=domain,
+            playbook_path=playbook_path,
+        )
+        return json.dumps(result, indent=2)
+
+    def stop_recording_flow(
+        self,
+        save: bool = True,
+        project: str = "job-hunter",
+    ) -> str:
+        """Stop CDP action recording without closing Chrome and optionally save playbook."""
+        profile = self._load_profile(project)
+        playbook_path = profile.project_root / DEFAULT_PLAYBOOK_PATH
+        result = self._tab_recorder.stop_recording_flow(
+            save=save,
+            playbook_path=playbook_path,
+        )
+        return json.dumps(result, indent=2)
+
 
 def _resolve_mcp_server_class() -> type[Any]:
     """Import ``MCPServer`` (mcp >= 2.x) with fallback to ``FastMCP`` (mcp 1.x)."""
@@ -388,7 +420,7 @@ def create_mcp_server(
     service: SdlcRagService | None = None,
     fastmcp_cls: type[Any] | None = None,
 ) -> Any:
-    """Create and configure the ``sdlc-rag-mcp`` server with 13 SDLC RAG & SRE tools."""
+    """Create and configure the ``sdlc-rag-mcp`` server with 15 SDLC RAG & SRE tools."""
     active_service = service or SdlcRagService()
     server_cls = fastmcp_cls if fastmcp_cls is not None else _resolve_mcp_server_class()
     mcp = server_cls(MCP_SERVER_NAME)
@@ -534,6 +566,27 @@ def create_mcp_server(
             domain=domain,
             project=project,
         )
+
+    @mcp.tool()
+    def start_recording_flow(
+        cdp_url: str = "http://127.0.0.1:9222",
+        domain: str = "",
+        project: str = "job-hunter",
+    ) -> str:
+        """Attach to open CDP Chrome tabs and start recording structural user actions."""
+        return active_service.start_recording_flow(
+            cdp_url=cdp_url,
+            domain=domain,
+            project=project,
+        )
+
+    @mcp.tool()
+    def stop_recording_flow(
+        save: bool = True,
+        project: str = "job-hunter",
+    ) -> str:
+        """Stop CDP action recording without closing Chrome and save distilled playbook steps."""
+        return active_service.stop_recording_flow(save=save, project=project)
 
     return mcp
 

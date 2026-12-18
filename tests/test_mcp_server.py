@@ -113,6 +113,8 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
                     "run_job_hunter",
                     "record_domain_hint",
                     "learn_from_open_tab",
+                    "start_recording_flow",
+                    "stop_recording_flow",
                 },
             )
 
