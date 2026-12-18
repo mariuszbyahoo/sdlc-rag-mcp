@@ -145,6 +145,45 @@ class TestDomainPlaybookAndRagIgnore(unittest.TestCase):
                         )
                         self.assertEqual(res["requires_login"], expected_login, label)
 
+            with self.subTest(case="runs_in_worker_thread_when_asyncio_loop_active"):
+                import asyncio
+                import threading
+
+                caller_thread = threading.get_ident()
+                pw_thread = {"id": None}
+
+                class _PWCMThread:
+                    def __enter__(self):
+                        pw_thread["id"] = threading.get_ident()
+                        fake_page = SimpleNamespace(
+                            url="https://example.com/jobs/1",
+                            title=lambda: "Job",
+                            evaluate=lambda _js: {"has_password": False, "controls": []},
+                        )
+                        return SimpleNamespace(
+                            chromium=SimpleNamespace(
+                                connect_over_cdp=lambda _u: SimpleNamespace(
+                                    contexts=[SimpleNamespace(pages=[fake_page])]
+                                )
+                            )
+                        )
+
+                    def __exit__(self, *_a):
+                        return False
+
+                async def _invoke_in_loop():
+                    return learn_from_open_tab(
+                        cdp_url="http://127.0.0.1:9222",
+                        domain="example.com",
+                        playbook_path=root / "pb_thread.json",
+                        sync_playwright_fn=lambda: _PWCMThread(),
+                    )
+
+                thread_res = asyncio.run(_invoke_in_loop())
+                self.assertEqual(thread_res["domain"], "example.com")
+                self.assertIsNotNone(pw_thread["id"])
+                self.assertNotEqual(pw_thread["id"], caller_thread)
+
 
 if __name__ == "__main__":
     unittest.main()

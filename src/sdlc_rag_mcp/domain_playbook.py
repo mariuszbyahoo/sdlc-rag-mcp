@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -129,6 +131,32 @@ def learn_from_open_tab(
     sync_playwright_fn: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     """Attach over CDP, inspect structural form signals (never password values), and update playbook."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return _learn_from_open_tab_sync(
+            cdp_url=cdp_url,
+            domain=domain,
+            playbook_path=playbook_path,
+            sync_playwright_fn=sync_playwright_fn,
+        )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(
+            _learn_from_open_tab_sync,
+            cdp_url=cdp_url,
+            domain=domain,
+            playbook_path=playbook_path,
+            sync_playwright_fn=sync_playwright_fn,
+        ).result()
+
+
+def _learn_from_open_tab_sync(
+    *,
+    cdp_url: str,
+    domain: str,
+    playbook_path: Path,
+    sync_playwright_fn: Callable[[], Any] | None,
+) -> dict[str, Any]:
     if sync_playwright_fn is None:
         try:
             from playwright.sync_api import sync_playwright as pw_fn
