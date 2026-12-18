@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +13,8 @@ from urllib.parse import urlparse
 from sdlc_rag_mcp.redactor import redact_sensitive_text
 
 DEFAULT_PLAYBOOK_PATH = Path(".cache/domain_playbooks.json")
+_AUTH_URL_RE = re.compile(r"/(?:auth|sign[-_]?in|log[-_]?in)(?:[/?#]|$)", re.IGNORECASE)
+_AUTH_TITLE_RE = re.compile(r"\b(?:sign\s+in|log\s+in)\b", re.IGNORECASE)
 
 _STRUCTURAL_SNAPSHOT_JS = """() => {
   const inputs = Array.from(document.querySelectorAll('input, select, textarea, button'));
@@ -149,6 +152,11 @@ def learn_from_open_tab(
 
     controls = snapshot.get("controls", []) if isinstance(snapshot, dict) else []
     has_password = bool(snapshot.get("has_password", False)) if isinstance(snapshot, dict) else False
+    is_auth_flow = bool(
+        has_password
+        or _AUTH_URL_RE.search(page_url)
+        or _AUTH_TITLE_RE.search(page_title)
+    )
     required_labels = [
         redact_sensitive_text(str(c.get("label", "")))
         for c in controls
@@ -160,11 +168,11 @@ def learn_from_open_tab(
         raise ValueError("Could not determine domain from open tab URL or domain argument.")
 
     summary_note = redact_sensitive_text(
-        f"Snapshot '{page_title}': {len(controls)} controls ({len(required_labels)} required), login_form={has_password}."
+        f"Snapshot '{page_title}': {len(controls)} controls ({len(required_labels)} required), login_form={is_auth_flow}."
     )
     entry = record_domain_hint(
         resolved_domain,
-        requires_login=True if has_password else None,
+        requires_login=True if is_auth_flow else None,
         note=summary_note,
         playbook_path=playbook_path,
     )

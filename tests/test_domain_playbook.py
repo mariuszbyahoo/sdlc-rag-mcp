@@ -107,6 +107,44 @@ class TestDomainPlaybookAndRagIgnore(unittest.TestCase):
                 self.assertNotIn(secret_pw, serialized)
                 self.assertNotIn("alice@example.com", serialized)
 
+            with self.subTest(case="two_step_auth_signin_detection"):
+                auth_cases = [
+                    ("url_auth", "https://secure.indeed.com/auth?hl=en", "Accounts", True),
+                    ("url_signin", "https://example.com/signin", "Portal", True),
+                    ("url_login", "https://example.com/login", "Portal", True),
+                    ("title_sign_in", "https://example.com/step1", "Sign In | Indeed Accounts", True),
+                    ("normal_job_page", "https://example.com/jobs/123", "Senior Python Dev", False),
+                ]
+                for label, url, title, expected_login in auth_cases:
+                    with self.subTest(auth_case=label):
+                        pb_file = root / f"pb_{label}.json"
+                        fake_page = SimpleNamespace(
+                            url=url,
+                            title=lambda t=title: t,
+                            evaluate=lambda _js: {
+                                "has_password": False,
+                                "controls": [{"tag": "input", "type": "email", "label": "Email", "required": True}],
+                            },
+                        )
+                        fake_browser = SimpleNamespace(contexts=[SimpleNamespace(pages=[fake_page])])
+
+                        class _PWCMAuth:
+                            def __enter__(self):
+                                return SimpleNamespace(
+                                    chromium=SimpleNamespace(connect_over_cdp=lambda _u: fake_browser)
+                                )
+
+                            def __exit__(self, *_a):
+                                return False
+
+                        res = learn_from_open_tab(
+                            cdp_url="http://127.0.0.1:9222",
+                            domain="example.com",
+                            playbook_path=pb_file,
+                            sync_playwright_fn=lambda: _PWCMAuth(),
+                        )
+                        self.assertEqual(res["requires_login"], expected_login, label)
+
 
 if __name__ == "__main__":
     unittest.main()
