@@ -1,0 +1,22 @@
+name: sdlc-rag-mcp
+project_root: .
+logs_dir: logs
+state_db_path: .cache/runbook.db
+docs_path: docs/SYSTEM_REFERENCE.md
+max_log_files: 5
+rag_collection_name: sdlc_rag_mcp_dev
+rag_include_dirs:
+  - src
+  - tests
+rag_include_files:
+  - docs/SYSTEM_REFERENCE.md
+  - AGENTS.md
+allowed_sql_presets:
+  runbook_entries: >-
+    SELECT signature, root_cause, fix_summary, tags, recorded_at
+    FROM runbook_entries
+    ORDER BY recorded_at DESC
+    LIMIT 25
+  runbook_count: >-
+    SELECT COUNT(*) AS total
+    FROM runbook_entries
