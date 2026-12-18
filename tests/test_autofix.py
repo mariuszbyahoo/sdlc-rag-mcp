@@ -169,6 +169,23 @@ class TestAutoFixPluginsAndRunner(unittest.TestCase):
                         self.assertIn("AutoFix failed after 2 attempt(s)", out)
                         self.assertTrue(any(c[:3] == ["git", "checkout", "--"] for c in cmds))
 
+    def test_run_coro_sync_works_inside_and_outside_event_loop(self) -> None:
+        import asyncio
+        from sdlc_rag_mcp.autofix.runner import _run_coro_sync
+
+        async def _sample() -> str:
+            await asyncio.sleep(0)
+            return "ok"
+
+        with self.subTest(case="no_running_loop"):
+            self.assertEqual(_run_coro_sync(_sample), "ok")
+
+        with self.subTest(case="active_running_loop_uses_worker_thread"):
+            async def _outer() -> str:
+                return _run_coro_sync(_sample)
+
+            self.assertEqual(asyncio.run(_outer()), "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from sdlc_rag_mcp.autofix.config import AutoFixConfig
@@ -108,7 +109,7 @@ class AutoFixRunner:
             )
             return str(result[0]) if result else ""
 
-        return asyncio.run(_invoke())
+        return _run_coro_sync(_invoke)
 
     def run(self) -> str:
         """Execute either dry-run planning or a bounded live autofix cycle."""
@@ -160,3 +161,13 @@ class AutoFixRunner:
             f"AutoFix failed after {self._config.max_attempts} attempt(s) on `{branch}`; "
             f"{rollback_out}\n{last_test_summary}"
         )
+
+
+def _run_coro_sync(coro_fn: Callable[[], Coroutine[Any, Any, str]]) -> str:
+    """Run an async coroutine from sync code, using a worker thread if an event loop is active."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro_fn())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(lambda: asyncio.run(coro_fn())).result()
