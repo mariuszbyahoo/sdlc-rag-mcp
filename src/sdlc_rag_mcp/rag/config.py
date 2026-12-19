@@ -9,7 +9,7 @@ from pathlib import Path
 from sdlc_rag_mcp.config import ProjectProfile
 
 DEFAULT_CHROMA_DIR = Path(".cache/dev_rag_chroma")
-DEFAULT_COLLECTION_NAME = "job_hunter_dev"
+DEFAULT_COLLECTION_NAME = "project_dev"
 DEFAULT_INCLUDE_DIRS: tuple[str, ...] = ("src", "tests")
 DEFAULT_INCLUDE_FILES: tuple[str, ...] = ("docs/SYSTEM_REFERENCE.md", "AGENTS.md")
 DEFAULT_LOGS_DIR = "logs"

@@ -117,11 +117,11 @@ class TestLogAnalyzer(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             logs_dir = Path(tmp_dir)
-            (logs_dir / "job-hunter-20261215-010000.log").write_text(
+            (logs_dir / "demo-app-20261215-010000.log").write_text(
                 "2026-12-15 01:00:00 | WARNING | src.runner | Needs verification (expired/missing listing) 'Old' (https://old.example.com/1): HTTP 404\n",
                 encoding="utf-8",
             )
-            (logs_dir / "job-hunter-20261217-030000.log").write_text(
+            (logs_dir / "demo-app-20261217-030000.log").write_text(
                 "\n".join(
                     [
                         "2026-12-17 03:00:10 | WARNING  | src.runner | Needs verification (expired/missing listing) 'Role 1' (https://www.jobleads.com/a): HTTP 410 (listing removed/gone)",
@@ -135,7 +135,7 @@ class TestLogAnalyzer(unittest.TestCase):
                 + "\n",
                 encoding="utf-8",
             )
-            (logs_dir / "job-hunter-20261217-043018.log").write_text(
+            (logs_dir / "demo-app-20261217-043018.log").write_text(
                 "\n".join(
                     [
                         "2026-12-17 04:30:28 | INFO     | src.runner | Evaluated 'Role A' (jobleads.com) [https://jobleads.com/b]: score=85/100 decision=pass type=software_engineer | Good",
@@ -154,7 +154,7 @@ class TestLogAnalyzer(unittest.TestCase):
             summary = summarize_log_issues(logs_dir, limit_files=2)
             self.assertIsInstance(summary, LogIssuesSummary)
             self.assertEqual(len(summary.files_analyzed), 2)
-            self.assertNotIn("job-hunter-20261215-010000.log", summary.files_analyzed)
+            self.assertNotIn("demo-app-20261215-010000.log", summary.files_analyzed)
 
             dead_dict = dict(summary.dead_domains)
             self.assertEqual(dead_dict.get("jobleads.com"), 2)
@@ -172,8 +172,8 @@ class TestLogAnalyzer(unittest.TestCase):
             self.assertEqual(summary.rejected_total, 3)
             self.assertEqual(summary.needs_verification_total, 2)
 
-            report = format_log_summary(summary, project_name="job-hunter")
-            self.assertIn("job-hunter", report)
+            report = format_log_summary(summary, project_name="demo-app")
+            self.assertIn("demo-app", report)
             self.assertIn("jobleads.com", report)
             self.assertIn("startup.jobs", report)
             self.assertIn("429", report)

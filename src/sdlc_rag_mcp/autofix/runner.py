@@ -67,7 +67,7 @@ class AutoFixRunner:
         verification: VerificationPlugin,
         runbook_store: RunbookStore,
         config: AutoFixConfig | None = None,
-        kernel_runner: Callable[[str, str], str] | None = None,
+        patch_runner: Callable[[str, str], str] | None = None,
         genai_client: Any | None = None,
     ) -> None:
         self._profile = profile
@@ -77,7 +77,7 @@ class AutoFixRunner:
         self._verification = verification
         self._runbook_store = runbook_store
         self._config = config or AutoFixConfig()
-        self._kernel_runner = kernel_runner
+        self._patch_runner = patch_runner
         self._genai_client = genai_client
 
     def _resolve_patch_model(self) -> str:
@@ -115,13 +115,13 @@ class AutoFixRunner:
             raise RuntimeError("Gemini returned an empty AutoFixPatchPlan.")
         return AutoFixPatchPlan.model_validate_json(raw_text)
 
-    def _run_semantic_kernel(self, system_prompt: str, user_prompt: str) -> str:
+    def _run_patch_step(self, system_prompt: str, user_prompt: str) -> str:
         """Run a single direct google-genai structured patch step (no role='function')."""
         safe_system = redact_sensitive_text(system_prompt)
         safe_user = redact_sensitive_text(user_prompt)
 
-        if self._kernel_runner is not None:
-            return self._kernel_runner(safe_system, safe_user)
+        if self._patch_runner is not None:
+            return self._patch_runner(safe_system, safe_user)
 
         plan = self._call_genai_patch_plan(safe_system, safe_user)
         for query in plan.additional_search_queries[:2]:
@@ -187,6 +187,12 @@ class AutoFixRunner:
         except Exception as exc:
             return f"Escalation unavailable: {redact_sensitive_text(str(exc))}"
 
+    def _restore_backup(self, backup: str | None, original_branch: str) -> str:
+        if backup is None:
+            return ""
+        restored = self._verification.restore_changes(backup, original_branch=original_branch)
+        return f"\nBackup: {redact_sensitive_text(restored)}"
+
     def run(self) -> str:
         """Execute either dry-run planning or a bounded live autofix cycle."""
         triage_summary = self._diagnostics.triage_recent_logs(limit_files=3)
@@ -206,16 +212,24 @@ class AutoFixRunner:
                 f"### Runbook Matches\n{runbook_hits}\n\n"
                 f"### Relevant Code Context (top_k=3)\n{rag_hits}\n\n"
                 "### Next Step\n"
-                "Re-run `run_autofix_cycle(project=..., dry_run=False)` to apply minimal patches on an isolated `autofix/*` branch.\n"
+                "Re-run `run_autofix_cycle(project=..., dry_run=False)` to apply minimal patches on an isolated `autofix/*` branch. Uncommitted changes are stashed first and restored afterwards.\n"
                 "Include 4-case `subTest` regression tests (happy path, boundary, invalid/empty input, security/guardrail)."
             )
 
         original_branch = self._verification.get_current_branch()
-        branch = self._verification.create_autofix_branch()
+        try:
+            backup = self._verification.backup_changes()
+        except Exception as exc:
+            return (
+                "AutoFix aborted before changing anything: could not back up the working tree "
+                f"({redact_sensitive_text(str(exc))})."
+            )
+        branch = ""
         last_test_summary = ""
         unexpected_error = ""
 
         try:
+            branch = self._verification.create_autofix_branch()
             for attempt in range(1, self._config.max_attempts + 1):
                 prompt = (
                     f"Project: {self._profile.name}\n"
@@ -226,7 +240,7 @@ class AutoFixRunner:
                     f"Context:\n{rag_hits}\n\n"
                     f"Previous Test Output:\n{last_test_summary or 'Not run yet'}"
                 )
-                self._run_semantic_kernel(_AUTOFIX_SYSTEM_PROMPT, prompt)
+                self._run_patch_step(_AUTOFIX_SYSTEM_PROMPT, prompt)
                 passed, last_test_summary = self._verification.run_tests()
                 if passed:
                     commit_msg = f"fix(autofix): resolve {self._profile.name} triage blocker"
@@ -237,18 +251,25 @@ class AutoFixRunner:
                         fix_summary=f"AutoFix committed on {branch}: {commit_out}",
                         tags=["autofix", self._profile.name],
                     )
+                    restore_out = self._restore_backup(backup, original_branch)
                     return (
                         f"AutoFix succeeded on branch `{branch}` (attempt {attempt}/{self._config.max_attempts}).\n"
-                        f"{last_test_summary}\n{commit_out}"
+                        f"{last_test_summary}\n{commit_out}{restore_out}"
                     )
         except Exception as exc:
             unexpected_error = redact_sensitive_text(str(exc))
 
-        rollback_out = self._verification.rollback_changes()
+        rollback_out = "nothing to roll back"
+        if branch:
+            try:
+                rollback_out = self._verification.rollback_changes()
+            except Exception as exc:
+                rollback_out = redact_sensitive_text(str(exc))
         cleanup_out = self._verification.cleanup_autofix_branch(
             branch,
             original_branch=original_branch,
         )
+        restore_out = self._restore_backup(backup, original_branch)
         escalation_out = self._escalate_failure(
             error_text=unexpected_error or last_test_summary or triage_summary[:300],
             triage_summary=triage_summary,
@@ -257,8 +278,8 @@ class AutoFixRunner:
         )
         detail = unexpected_error or last_test_summary
         return (
-            f"AutoFix failed after {self._config.max_attempts} attempt(s) on `{branch}`; "
-            f"{rollback_out} ({cleanup_out})\n{detail}\n\n{escalation_out}"
+            f"AutoFix failed after {self._config.max_attempts} attempt(s) on `{branch or original_branch}`; "
+            f"{rollback_out} ({cleanup_out}){restore_out}\n{detail}\n\n{escalation_out}"
         )
 
 

@@ -26,11 +26,9 @@ from sdlc_rag_mcp.config import ProjectProfile, load_project_profile
 from sdlc_rag_mcp.db_auditor import run_readonly_audit
 from sdlc_rag_mcp.domain_playbook import (
     DEFAULT_PLAYBOOK_PATH,
-    learn_from_open_tab as learn_tab_playbook,
     record_domain_hint as save_domain_hint,
 )
 from sdlc_rag_mcp.gemini_client import GeminiTriageClient, GeminiTriageError
-from sdlc_rag_mcp.job_runner import parse_run_report, run_job_hunter_process
 from sdlc_rag_mcp.log_parser import ParsedErrorGroup, parse_and_group_logs
 from sdlc_rag_mcp.rag.config import DevRagConfig
 from sdlc_rag_mcp.rag.indexer import ProjectIndexer
@@ -38,10 +36,11 @@ from sdlc_rag_mcp.rag.log_analyzer import format_log_summary, summarize_log_issu
 from sdlc_rag_mcp.rag.retriever import DevRetriever, format_results
 from sdlc_rag_mcp.rag.store import ChromaDevStore
 from sdlc_rag_mcp.redactor import redact_sensitive_text
+from sdlc_rag_mcp.run_report import parse_run_report
 from sdlc_rag_mcp.runbook import RunbookStore
-from sdlc_rag_mcp.tab_recorder import TabActionRecorder
 
 MCP_SERVER_NAME = "sdlc-rag-mcp"
+DEFAULT_PROJECT = "example"
 DEFAULT_PROFILES_DIR = _REPO_ROOT / "profiles"
 DEFAULT_RUNBOOK_DB_PATH = _REPO_ROOT / ".cache" / "runbook.db"
 DEFAULT_CHROMA_DIR = _REPO_ROOT / ".cache" / "dev_rag_chroma"
@@ -102,7 +101,6 @@ class SdlcRagService:
         self._rag_indexer_factory = rag_indexer_factory
         self._rag_retriever_factory = rag_retriever_factory
         self._rag_stores: dict[str, ChromaDevStore] = {}
-        self._tab_recorder = TabActionRecorder()
 
     def _load_profile(self, project: str) -> ProjectProfile:
         return load_project_profile(self._profiles_dir, project)
@@ -278,7 +276,7 @@ class SdlcRagService:
         dry_run: bool = True,
         max_attempts: int = 2,
     ) -> str:
-        """Run a dry-run patch plan or bounded Semantic Kernel autofix cycle on an isolated branch."""
+        """Preview autofix context, or patch, test and commit on an isolated branch with a stash backup."""
         profile = self._load_profile(project)
         config = AutoFixConfig(max_attempts=max_attempts, dry_run=dry_run)
         runner = AutoFixRunner(
@@ -305,37 +303,18 @@ class SdlcRagService:
         )
         return runner.run()
 
-    def get_run_report(self, project: str = "job-hunter", log_file: str = "latest") -> str:
+    def get_run_report(self, project: str = DEFAULT_PROJECT, log_file: str = "latest") -> str:
         """Deterministically parse a project run log into a compact JSON report."""
         profile = self._load_profile(project)
         report = parse_run_report(profile.logs_dir, log_file=log_file)
         return json.dumps(report, indent=2)
-
-    def run_job_hunter(
-        self,
-        project: str = "job-hunter",
-        discover: bool = True,
-        target_matches: int = 10,
-        max_evaluations: int = 50,
-        evaluate_only: bool = False,
-    ) -> str:
-        """Run job-hunter synchronously with suppressed output and return a compact JSON report."""
-        profile = self._load_profile(project)
-        result = run_job_hunter_process(
-            profile,
-            discover=discover,
-            target_matches=target_matches,
-            max_evaluations=max_evaluations,
-            evaluate_only=evaluate_only,
-        )
-        return json.dumps(result, indent=2)
 
     def record_domain_hint(
         self,
         domain: str,
         requires_login: bool | None = None,
         note: str = "",
-        project: str = "job-hunter",
+        project: str = DEFAULT_PROJECT,
     ) -> str:
         """Persist a redacted per-domain playbook hint into ``.cache/domain_playbooks.json``."""
         profile = self._load_profile(project)
@@ -347,52 +326,6 @@ class SdlcRagService:
             playbook_path=playbook_path,
         )
         return json.dumps(entry, indent=2)
-
-    def learn_from_open_tab(
-        self,
-        cdp_url: str = "http://127.0.0.1:9222",
-        domain: str = "",
-        project: str = "job-hunter",
-    ) -> str:
-        """Inspect an open CDP Chrome tab's structure and record non-sensitive domain hints."""
-        profile = self._load_profile(project)
-        playbook_path = profile.project_root / DEFAULT_PLAYBOOK_PATH
-        result = learn_tab_playbook(
-            cdp_url=cdp_url,
-            domain=domain,
-            playbook_path=playbook_path,
-        )
-        return json.dumps(result, indent=2)
-
-    def start_recording_flow(
-        self,
-        cdp_url: str = "http://127.0.0.1:9222",
-        domain: str = "",
-        project: str = "job-hunter",
-    ) -> str:
-        """Attach to open CDP tabs and start recording structural user actions."""
-        profile = self._load_profile(project)
-        playbook_path = profile.project_root / DEFAULT_PLAYBOOK_PATH
-        result = self._tab_recorder.start_recording_flow(
-            cdp_url=cdp_url,
-            domain=domain,
-            playbook_path=playbook_path,
-        )
-        return json.dumps(result, indent=2)
-
-    def stop_recording_flow(
-        self,
-        save: bool = True,
-        project: str = "job-hunter",
-    ) -> str:
-        """Stop CDP action recording without closing Chrome and optionally save playbook."""
-        profile = self._load_profile(project)
-        playbook_path = profile.project_root / DEFAULT_PLAYBOOK_PATH
-        result = self._tab_recorder.stop_recording_flow(
-            save=save,
-            playbook_path=playbook_path,
-        )
-        return json.dumps(result, indent=2)
 
 
 def _resolve_mcp_server_class() -> type[Any]:
@@ -420,7 +353,7 @@ def create_mcp_server(
     service: SdlcRagService | None = None,
     fastmcp_cls: type[Any] | None = None,
 ) -> Any:
-    """Create and configure the ``sdlc-rag-mcp`` server with 15 SDLC RAG & SRE tools."""
+    """Create and configure the ``sdlc-rag-mcp`` server with its SDLC RAG & SRE tools."""
     active_service = service or SdlcRagService()
     server_cls = fastmcp_cls if fastmcp_cls is not None else _resolve_mcp_server_class()
     mcp = server_cls(MCP_SERVER_NAME)
@@ -510,7 +443,14 @@ def create_mcp_server(
         dry_run: bool = True,
         max_attempts: int = 2,
     ) -> str:
-        """Run a dry-run patch plan or bounded Semantic Kernel autofix cycle on an isolated branch."""
+        """Try to fix the top issue found in a project's recent logs.
+
+        dry_run=True (default) changes nothing: it returns log triage, runbook matches and related
+        code. dry_run=False stashes uncommitted changes, creates an autofix/* git branch, applies
+        exact-match patches proposed by Gemini and runs the unittest suite, up to max_attempts
+        times. It commits only if the tests pass, otherwise it rolls back and deletes the branch.
+        Stashed changes are restored on the original branch in both cases.
+        """
         return active_service.run_autofix_cycle(
             project=project,
             dry_run=dry_run,
@@ -518,75 +458,24 @@ def create_mcp_server(
         )
 
     @mcp.tool()
-    def get_run_report(project: str = "job-hunter", log_file: str = "latest") -> str:
+    def get_run_report(project: str = DEFAULT_PROJECT, log_file: str = "latest") -> str:
         """Deterministically parse a project run log into a compact JSON report."""
         return active_service.get_run_report(project=project, log_file=log_file)
-
-    @mcp.tool()
-    def run_job_hunter(
-        project: str = "job-hunter",
-        discover: bool = True,
-        target_matches: int = 10,
-        max_evaluations: int = 50,
-        evaluate_only: bool = False,
-    ) -> str:
-        """Run job-hunter synchronously with suppressed output and return a compact JSON report."""
-        return active_service.run_job_hunter(
-            project=project,
-            discover=discover,
-            target_matches=target_matches,
-            max_evaluations=max_evaluations,
-            evaluate_only=evaluate_only,
-        )
 
     @mcp.tool()
     def record_domain_hint(
         domain: str,
         requires_login: bool | None = None,
         note: str = "",
-        project: str = "job-hunter",
+        project: str = DEFAULT_PROJECT,
     ) -> str:
-        """Record a redacted per-domain application hint in the local domain playbook."""
+        """Record a redacted per-domain hint in the local domain playbook."""
         return active_service.record_domain_hint(
             domain=domain,
             requires_login=requires_login,
             note=note,
             project=project,
         )
-
-    @mcp.tool()
-    def learn_from_open_tab(
-        cdp_url: str = "http://127.0.0.1:9222",
-        domain: str = "",
-        project: str = "job-hunter",
-    ) -> str:
-        """Inspect an open CDP Chrome tab's structure and record non-sensitive domain hints."""
-        return active_service.learn_from_open_tab(
-            cdp_url=cdp_url,
-            domain=domain,
-            project=project,
-        )
-
-    @mcp.tool()
-    def start_recording_flow(
-        cdp_url: str = "http://127.0.0.1:9222",
-        domain: str = "",
-        project: str = "job-hunter",
-    ) -> str:
-        """Attach to open CDP Chrome tabs and start recording structural user actions."""
-        return active_service.start_recording_flow(
-            cdp_url=cdp_url,
-            domain=domain,
-            project=project,
-        )
-
-    @mcp.tool()
-    def stop_recording_flow(
-        save: bool = True,
-        project: str = "job-hunter",
-    ) -> str:
-        """Stop CDP action recording without closing Chrome and save distilled playbook steps."""
-        return active_service.stop_recording_flow(save=save, project=project)
 
     return mcp
 

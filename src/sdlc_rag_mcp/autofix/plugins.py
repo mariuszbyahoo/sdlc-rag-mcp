@@ -1,4 +1,8 @@
-"""Semantic Kernel plugins for diagnostics, RAG context, exact patching, and verification."""
+"""Autofix helpers for diagnostics, RAG context, exact patching, and verification.
+
+Semantic Kernel only supplies the ``kernel_function`` decorators; ``AutoFixRunner`` calls these
+methods directly and no kernel is created.
+"""
 
 from __future__ import annotations
 
@@ -30,7 +34,7 @@ _RAN_TESTS_RE = re.compile(r"^(Ran \d+ tests? in .+)$", re.MULTILINE)
 
 
 class DiagnosticsPlugin:
-    """Semantic Kernel plugin exposing log triage and runbook lookup."""
+    """Exposes log triage and runbook lookup."""
 
     def __init__(
         self,
@@ -58,7 +62,7 @@ class DiagnosticsPlugin:
 
 
 class CodeContextPlugin:
-    """Semantic Kernel plugin for bounded RAG search and line-sliced file reads."""
+    """Bounded RAG search and line-sliced file reads."""
 
     def __init__(
         self,
@@ -99,7 +103,7 @@ class CodeContextPlugin:
 
 
 class CodePatchPlugin:
-    """Semantic Kernel plugin enforcing exact-match, guarded file patching."""
+    """Exact-match, guarded file patching."""
 
     def __init__(self, *, project_root: Path) -> None:
         self._project_root = Path(project_root).resolve()
@@ -135,7 +139,7 @@ class CodePatchPlugin:
 
 
 class VerificationPlugin:
-    """Semantic Kernel plugin for compressed offline test runs and git branch/commit/rollback."""
+    """Compressed offline test runs plus git backup, branch, commit, rollback and restore."""
 
     def __init__(
         self,
@@ -205,19 +209,80 @@ class VerificationPlugin:
             raise RuntimeError(f"git commit failed: {commit_proc.stderr.strip()}")
         return commit_proc.stdout.strip() or f"Committed: {message}"
 
-    @kernel_function(name="rollback_changes", description="Discard uncommitted working tree changes.")
+    @kernel_function(name="rollback_changes", description="Discard tracked changes made by the autofix run.")
     def rollback_changes(self) -> str:
-        proc = self._exec(["git", "checkout", "--", "."])
+        proc = self._exec(["git", "checkout", "HEAD", "--", "."])
         if proc.returncode != 0:
             raise RuntimeError(f"git rollback failed: {proc.stderr.strip()}")
-        return "Rolled back uncommitted changes (git checkout -- .)."
+        return "Rolled back uncommitted changes (git checkout HEAD -- .)."
 
     def get_current_branch(self) -> str:
-        """Return the current git branch name (or 'HEAD' if unavailable)."""
+        """Return the current branch, the commit SHA when detached, or 'HEAD' if unavailable."""
         proc = self._exec(["git", "rev-parse", "--abbrev-ref", "HEAD"])
         if proc.returncode != 0:
             return "HEAD"
-        return (proc.stdout or "").strip() or "HEAD"
+        name = (proc.stdout or "").strip() or "HEAD"
+        if name == "HEAD":
+            sha_proc = self._exec(["git", "rev-parse", "HEAD"])
+            if sha_proc.returncode == 0:
+                name = (sha_proc.stdout or "").strip() or "HEAD"
+        return name
+
+    def _has_changes(self) -> bool:
+        proc = self._exec(["git", "status", "--porcelain", "--untracked-files=normal"])
+        if proc.returncode != 0:
+            raise RuntimeError(f"git status failed: {proc.stderr.strip()}")
+        return bool(proc.stdout.strip())
+
+    def _stash_all(self, label: str) -> str:
+        """Stash tracked and untracked changes; return the new stash commit SHA."""
+
+        def _top() -> str:
+            return self._exec(["git", "rev-parse", "--verify", "--quiet", "refs/stash"]).stdout.strip()
+
+        previous = _top()
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        proc = self._exec(
+            ["git", "stash", "push", "--include-untracked", "-m", f"sdlc-rag-mcp {label} {stamp}"]
+        )
+        created = _top()
+        if proc.returncode != 0 or created in ("", previous):
+            raise RuntimeError(f"git stash push failed: {(proc.stderr or proc.stdout).strip()}")
+        return created
+
+    def backup_changes(self) -> str | None:
+        """Stash uncommitted changes before a live run; return the stash SHA, or None if clean."""
+        return self._stash_all("autofix backup") if self._has_changes() else None
+
+    def restore_changes(self, stash_sha: str, *, original_branch: str) -> str:
+        """Return to ``original_branch`` and pop the backup; on any failure keep the stash."""
+        notes: list[str] = []
+        try:
+            # Files the run left behind would block the pop, so set them aside instead of deleting.
+            if self._has_changes():
+                self._stash_all("autofix leftovers")
+                notes.append("files left by the run were moved to the 'autofix leftovers' stash")
+            if self.get_current_branch() != original_branch:
+                proc = self._exec(["git", "checkout", original_branch])
+                if proc.returncode != 0:
+                    raise RuntimeError(f"git checkout failed: {proc.stderr.strip()}")
+            # Pop by SHA: other stashes may have been added on top of the backup.
+            stashes = self._exec(["git", "stash", "list", "--format=%H"]).stdout.split()
+            if stash_sha not in stashes:
+                raise RuntimeError("backup stash entry not found")
+            proc = self._exec(
+                ["git", "stash", "pop", "--index", f"stash@{{{stashes.index(stash_sha)}}}"]
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(f"git stash pop failed: {(proc.stderr or proc.stdout).strip()}")
+        except Exception as exc:
+            notes.append(
+                f"your uncommitted changes were NOT restored ({exc}); they are safe in git stash, "
+                f"recover them on {original_branch} with `git stash apply --index {stash_sha}`"
+            )
+        else:
+            notes.append(f"restored your uncommitted changes on {original_branch}")
+        return "; ".join(notes)
 
     def cleanup_autofix_branch(self, branch: str, *, original_branch: str) -> str:
         """Restore ``original_branch`` and delete empty ``autofix/*`` branch after failure."""

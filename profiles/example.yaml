@@ -1,0 +1,8 @@
+# Bundled toy project. Copy this file to describe your own project.
+# project_root is relative to this repository; other paths are relative to project_root.
+name: example
+project_root: examples/toy-app
+logs_dir: sample_logs
+docs_path: README.md
+rag_include_dirs: [src, tests]
+rag_include_files: [README.md]

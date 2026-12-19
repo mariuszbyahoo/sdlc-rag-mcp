@@ -1,4 +1,4 @@
-"""Configuration and protected-path guardrails for the Semantic Kernel autofix loop."""
+"""Configuration and protected-path guardrails for the autofix loop."""
 
 from __future__ import annotations
 

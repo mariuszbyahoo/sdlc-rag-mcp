@@ -46,7 +46,7 @@ class TestChromaDevStoreAndIndexer(unittest.TestCase):
                 "# Prefs\n\n## TDD\nWrite tests first.\n",
                 encoding="utf-8",
             )
-            (root / "logs" / "job-hunter-20261217.log").write_text(
+            (root / "logs" / "demo-app-20261217.log").write_text(
                 "2026-12-17 04:30:27 | INFO | root | Discovery summary: 5 selected\n",
                 encoding="utf-8",
             )

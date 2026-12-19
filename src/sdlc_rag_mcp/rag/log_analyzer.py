@@ -151,7 +151,7 @@ def summarize_log_issues(logs_dir: Path, *, limit_files: int = 5) -> LogIssuesSu
 def format_log_summary(
     summary: LogIssuesSummary,
     *,
-    project_name: str = "Job Hunter",
+    project_name: str = "project",
 ) -> str:
     """Render a concise Markdown diagnostics report from ``LogIssuesSummary``."""
     if not summary.files_analyzed:

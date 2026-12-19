@@ -2,8 +2,8 @@ Diagnostic & Resolution Report: ChromaDB `enable_truncation` Error in `upsert`
 ===========================================================================
 
 1. Python Interpreter & Environment
-- Interpreter: /Users/mariuszbudzisz/dev/AI-dev/sdlc-rag-mcp/.venv/bin/python (Python 3.12.13)
-- Virtual Environment: /Users/mariuszbudzisz/dev/AI-dev/sdlc-rag-mcp/.venv
+- Interpreter: .venv/bin/python (Python 3.12.13)
+- Virtual Environment: .venv
 
 2. Package Versions (Before vs After)
 - Before:
@@ -20,7 +20,7 @@ During `reindex_project`, `ChromaDevStore.upsert_chunks()` calls `collection.ups
   AttributeError: 'tokenizers.Tokenizer' object has no attribute 'enable_truncation'
 
 4. Fix Applied & Verification
-- Pinned `tokenizers>=0.20.0,<1.0.0` in `/Users/mariuszbudzisz/dev/AI-dev/sdlc-rag-mcp/requirements.txt`.
-- Installed `tokenizers==0.23.3` into `/Users/mariuszbudzisz/dev/AI-dev/sdlc-rag-mcp/.venv`.
+- Pinned `tokenizers>=0.20.0,<1.0.0` in `requirements.txt`.
+- Installed `tokenizers==0.23.3` into `.venv`.
 - Verified with an embedded `chromadb.PersistentClient` `upsert` test (`UPSERT OK, count = 1`) and full offline unit test suite (`38 tests`, `OK`).
 - Note: Restart/reload the running `sdlc-rag-mcp` MCP stdio process so the live server picks up the updated `.venv` `tokenizers==0.23.3` package before re-running `reindex_project`.

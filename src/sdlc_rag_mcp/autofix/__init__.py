@@ -1,4 +1,4 @@
-"""Semantic Kernel autofix loop package for sdlc-rag-mcp."""
+"""Autofix loop: direct google-genai calls, guarded patching, git isolation."""
 
 from sdlc_rag_mcp.autofix.config import PROTECTED_PATH_PATTERNS, AutoFixConfig
 from sdlc_rag_mcp.autofix.plugins import (

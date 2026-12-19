@@ -1,4 +1,4 @@
-"""Offline unit tests for Semantic Kernel autofix plugins, guardrails, and runner."""
+"""Offline unit tests for the autofix plugins, guardrails, and runner."""
 
 from __future__ import annotations
 
@@ -136,6 +136,8 @@ class TestAutoFixPluginsAndRunner(unittest.TestCase):
                             rc = 0 if should_pass else 1
                             out = "Ran 3 tests in 0.01s\nOK" if should_pass else "FAIL: test_x\nRan 3 tests in 0.01s"
                             return subprocess.CompletedProcess(args, returncode=rc, stdout=out, stderr="")
+                        if args[:2] == ["git", "status"]:
+                            return subprocess.CompletedProcess(args, returncode=0, stdout="", stderr="")
                         return subprocess.CompletedProcess(args, returncode=0, stdout="ok", stderr="")
 
                     runbook = RunbookStore(root / ".cache" / f"rb_{should_pass}.db")
@@ -159,7 +161,7 @@ class TestAutoFixPluginsAndRunner(unittest.TestCase):
                         ),
                         runbook_store=runbook,
                         config=AutoFixConfig(dry_run=False, max_attempts=2),
-                        kernel_runner=lambda _sys, _usr: "patched",
+                        patch_runner=lambda _sys, _usr: "patched",
                     )
                     out = runner.run()
                     if should_pass:
@@ -167,7 +169,7 @@ class TestAutoFixPluginsAndRunner(unittest.TestCase):
                         self.assertTrue(any(c[:2] == ["git", "commit"] for c in cmds))
                     else:
                         self.assertIn("AutoFix failed after 2 attempt(s)", out)
-                        self.assertTrue(any(c[:3] == ["git", "checkout", "--"] for c in cmds))
+                        self.assertTrue(any(c[:4] == ["git", "checkout", "HEAD", "--"] for c in cmds))
 
     def test_run_coro_sync_works_inside_and_outside_event_loop(self) -> None:
         import asyncio
@@ -240,7 +242,7 @@ class TestAutoFixPluginsAndRunner(unittest.TestCase):
                     if args[:2] == ["git", "rev-parse"]:
                         return SimpleNamespace(returncode=0, stdout="main\n", stderr="")
                     if args[:2] == ["git", "status"]:
-                        return SimpleNamespace(returncode=0, stdout=" M src/app.py\n", stderr="")
+                        return SimpleNamespace(returncode=0, stdout="", stderr="")
                     if "-m" in args and "unittest" in args:
                         return SimpleNamespace(returncode=0, stdout="Ran 1 test in 0.01s\nOK\n", stderr="")
                     return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -336,7 +338,7 @@ class TestAutoFixPluginsAndRunner(unittest.TestCase):
                     ),
                     runbook_store=runbook,
                     config=AutoFixConfig(dry_run=False, max_attempts=1),
-                    kernel_runner=_boom_runner,
+                    patch_runner=_boom_runner,
                     genai_client=_FakeEscalationGenAI(),
                 )
                 fail_out = runner_fail.run()

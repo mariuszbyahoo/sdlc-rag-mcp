@@ -23,10 +23,10 @@ from sdlc_rag_mcp.rag.config import DevRagConfig, derive_collection_name
 
 class TestDevRagConfig(unittest.TestCase):
     def test_defaults_and_ignore_rules_protect_sensitive_and_runtime_paths(self) -> None:
-        root = Path("/tmp/fake-job-hunter").resolve()
+        root = Path("/tmp/fake-demo-app").resolve()
         cfg = DevRagConfig(project_root=root)
 
-        self.assertEqual(cfg.collection_name, "job_hunter_dev")
+        self.assertEqual(cfg.collection_name, "project_dev")
         self.assertEqual(cfg.include_dirs, ("src", "tests"))
         self.assertIn("docs/SYSTEM_REFERENCE.md", cfg.include_files)
         self.assertIn("AGENTS.md", cfg.include_files)
@@ -54,7 +54,7 @@ class TestDevRagConfig(unittest.TestCase):
             root / "tests/test_runner.py",
             root / "docs/SYSTEM_REFERENCE.md",
             root / "AGENTS.md",
-            root / "logs/job-hunter-20261217-043018.log",
+            root / "logs/demo-app-20261217-043018.log",
         ]
         for path in allowed_paths:
             with self.subTest(allowed=str(path)):
@@ -63,10 +63,10 @@ class TestDevRagConfig(unittest.TestCase):
     def test_from_profile_isolates_collections_under_shared_chroma_dir(self) -> None:
         shared_chroma = Path("/tmp/sdlc-rag/.cache/dev_rag_chroma").resolve()
         profile_a = ProjectProfile(
-            name="job-hunter",
-            project_root=Path("/tmp/repos/job-hunter"),
-            logs_dir=Path("/tmp/repos/job-hunter/logs"),
-            docs_path=Path("/tmp/repos/job-hunter/docs/SYSTEM_REFERENCE.md"),
+            name="demo-app",
+            project_root=Path("/tmp/repos/demo-app"),
+            logs_dir=Path("/tmp/repos/demo-app/logs"),
+            docs_path=Path("/tmp/repos/demo-app/docs/SYSTEM_REFERENCE.md"),
         )
         profile_b = ProjectProfile(
             name="billing-api",
@@ -78,8 +78,8 @@ class TestDevRagConfig(unittest.TestCase):
         cfg_a = DevRagConfig.from_profile(profile_a, chroma_dir=shared_chroma)
         cfg_b = DevRagConfig.from_profile(profile_b, chroma_dir=shared_chroma)
 
-        self.assertEqual(derive_collection_name("job-hunter"), "job_hunter_dev")
-        self.assertEqual(cfg_a.collection_name, "job_hunter_dev")
+        self.assertEqual(derive_collection_name("demo-app"), "demo_app_dev")
+        self.assertEqual(cfg_a.collection_name, "demo_app_dev")
         self.assertEqual(cfg_b.collection_name, "billing_api_dev")
         self.assertEqual(cfg_a.resolved_chroma_dir(), shared_chroma)
         self.assertEqual(cfg_b.resolved_chroma_dir(), shared_chroma)
@@ -185,7 +185,7 @@ class TestDevRagChunkers(unittest.TestCase):
                 "2026-12-17 04:32:00 | INFO     | src.runner | Run summary: stop_reason='Done' rounds=1 evaluated=2 qualified=1 rejected=0 needs_verification=1 prefiltered=1 duplicates=2 failed=0 unprocessed=0",
             ]
         )
-        chunks = chunk_log_file("logs/job-hunter-20261217-043018.log", log_text)
+        chunks = chunk_log_file("logs/demo-app-20261217-043018.log", log_text)
 
         self.assertGreaterEqual(len(chunks), 2)
         self.assertLess(len(chunks), len(log_text.splitlines()))

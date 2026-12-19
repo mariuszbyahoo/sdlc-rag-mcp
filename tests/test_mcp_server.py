@@ -1,8 +1,10 @@
-"""Offline unit tests for FastMCP server tools and job-hunter project profile."""
+"""Offline unit tests for FastMCP server tools and the bundled example profile."""
 
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -15,13 +17,13 @@ for _p in (str(_REPO_ROOT), str(_SRC_DIR)):
         sys.path.insert(0, _p)
 
 from sdlc_rag_mcp.config import load_project_profile
-from sdlc_rag_mcp.db_auditor import ReadOnlyViolationError, run_readonly_audit
+from sdlc_rag_mcp.db_auditor import ReadOnlyViolationError
 from sdlc_rag_mcp.runbook import RunbookStore
 from server import SdlcRagService, create_mcp_server, main
 from tests.fakes import FakeFastMCP, FakeGeminiClient, seed_seen_opportunities_db
 
 
-class TestJobHunterProfileAndMcpServer(unittest.TestCase):
+class TestExampleProfileAndMcpServer(unittest.TestCase):
     def _build_demo_workspace(self, root: Path) -> tuple[Path, FakeGeminiClient]:
         profiles_dir = root / "profiles"
         project_dir = root / "demo-project"
@@ -59,34 +61,30 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
         )
         return profiles_dir, FakeGeminiClient()
 
-    def test_job_hunter_profile_yaml_and_sql_presets_against_temp_db(self) -> None:
-        profile = load_project_profile(_REPO_ROOT / "profiles", "job-hunter")
-        self.assertEqual(profile.name, "job-hunter")
-        self.assertEqual(profile.project_root.name, "job-hunter")
-        self.assertEqual(profile.logs_dir.name, "logs")
-        self.assertIsNotNone(profile.state_db_path)
-        self.assertEqual(profile.state_db_path.name, "seen_opportunities.db")
-        self.assertIsNotNone(profile.docs_path)
-        self.assertEqual(profile.docs_path.name, "SYSTEM_REFERENCE.md")
-        self.assertEqual(
-            set(profile.allowed_sql_presets.keys()),
-            {"decision_counts", "borderline_scores", "recent_needs_verification"},
-        )
+    def test_example_profile_runs_standalone_with_tool_defaults(self) -> None:
+        profile = load_project_profile(_REPO_ROOT / "profiles", "example")
+        self.assertTrue(profile.project_root.is_relative_to(_REPO_ROOT))
+        for name in profile.rag_include_dirs + profile.rag_include_files:
+            with self.subTest(path=name):
+                self.assertTrue((profile.project_root / name).exists())
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            temp_db = Path(tmp_dir) / "seen.db"
-            seed_seen_opportunities_db(temp_db)
-            expected_counts = {
-                "decision_counts": 2,
-                "borderline_scores": 1,
-                "recent_needs_verification": 1,
-            }
-            for preset, expected_len in expected_counts.items():
-                with self.subTest(preset=preset):
-                    rows = run_readonly_audit(temp_db, profile.allowed_sql_presets[preset])
-                    self.assertEqual(len(rows), expected_len)
+            root = Path(tmp_dir)
+            shutil.copytree(_REPO_ROOT / "profiles", root / "profiles")
+            shutil.copytree(profile.project_root, root / profile.project_root.relative_to(_REPO_ROOT))
+            service = SdlcRagService(
+                profiles_dir=root / "profiles",
+                runbook_store=RunbookStore(root / "runbook.db"),
+                gemini_client=FakeGeminiClient(),  # type: ignore[arg-type]
+            )
+            server = create_mcp_server(service=service, fastmcp_cls=FakeFastMCP)
+            report = json.loads(server.tools["get_run_report"]())
+            self.assertEqual((report["evaluated"], report["errors"]), (3, 1))
+            hint = json.loads(server.tools["record_domain_hint"](domain="example.com", note="n"))
+            self.assertEqual(hint["domain"], "example.com")
+            self.assertIn("Detected error groups: 1", server.tools["triage_logs"](project="example"))
 
-    def test_registers_eight_mcp_tools(self) -> None:
+    def test_registers_exactly_the_documented_mcp_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             profiles_dir, fake_gemini = self._build_demo_workspace(root)
@@ -110,13 +108,12 @@ class TestJobHunterProfileAndMcpServer(unittest.TestCase):
                     "reindex_project",
                     "run_autofix_cycle",
                     "get_run_report",
-                    "run_job_hunter",
                     "record_domain_hint",
-                    "learn_from_open_tab",
-                    "start_recording_flow",
-                    "stop_recording_flow",
                 },
             )
+            readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
+            documented = re.findall(r"^\| `(\w+)` \|", readme, re.MULTILINE)
+            self.assertEqual(sorted(documented), sorted(server.tools))
 
     def test_triage_runbook_and_fix_tools_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
