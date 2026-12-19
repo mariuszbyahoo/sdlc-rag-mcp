@@ -37,7 +37,7 @@ Each project is described by a YAML file in `profiles/`, which sets its root, lo
 | `get_run_report` | Turns a run log into a compact JSON report | |
 | `record_domain_hint` | Saves a note about a website to the project's playbook | |
 
-`get_run_report` and `record_domain_hint` use the bundled `example` profile unless you pass `project`. The other project tools always need it.
+`get_run_report` and `record_domain_hint` use the bundled `example` profile unless you pass `project` or [change the default](#extending-with-plugins). The other project tools always need it.
 
 `get_run_report` reads a `Run summary:` line with counts such as `evaluated=3 failed=1`, and counts known messages such as HTTP 429 and 503 errors. Logs in another format give mostly zeros.
 
@@ -83,6 +83,30 @@ logs_dir: logs
 rag_include_dirs: [src, tests]
 rag_include_files: [README.md, docs/adr/0001-use-postgres.md]
 ```
+
+### Extending with plugins
+
+A plugin is an importable Python module with a `register(mcp)` function, installed in the server's virtual environment:
+
+```python
+# my_plugin.py
+from sdlc_rag_mcp.config import resolve_project_profile
+
+
+def register(mcp):
+    @mcp.tool()
+    def count_logs(project: str = "") -> str:
+        """Count a project's log files."""
+        logs_dir = resolve_project_profile(project).logs_dir
+        return str(len(list(logs_dir.glob("*.log"))))
+```
+
+Both settings go in `.env`:
+
+- `SDLC_RAG_PLUGINS=my_plugin` loads plugins at startup; separate several modules with commas. A plugin that fails is logged and skipped.
+- `SDLC_RAG_PROFILE=/path/to/my-app/profiles/my-app.yaml` replaces `example` as the default project. The profile can live outside this repository, and tools also accept its file name (`my-app`) as `project`.
+
+Plugins run with the server's full permissions, so load only code you trust.
 
 ## Design decisions
 

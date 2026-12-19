@@ -20,10 +20,10 @@ from sdlc_rag_mcp.config import load_project_profile
 from sdlc_rag_mcp.db_auditor import ReadOnlyViolationError
 from sdlc_rag_mcp.runbook import RunbookStore
 from server import SdlcRagService, create_mcp_server, main
-from tests.fakes import FakeFastMCP, FakeGeminiClient, seed_seen_opportunities_db
+from tests.fakes import CleanServerEnvMixin, FakeFastMCP, FakeGeminiClient, seed_seen_opportunities_db
 
 
-class TestExampleProfileAndMcpServer(unittest.TestCase):
+class TestExampleProfileAndMcpServer(CleanServerEnvMixin, unittest.TestCase):
     def _build_demo_workspace(self, root: Path) -> tuple[Path, FakeGeminiClient]:
         profiles_dir = root / "profiles"
         project_dir = root / "demo-project"

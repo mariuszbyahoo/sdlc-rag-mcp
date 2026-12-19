@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_PROFILES_DIR = REPO_ROOT / "profiles"
+DEFAULT_PROJECT = "example"
+PROFILE_ENV_VAR = "SDLC_RAG_PROFILE"
 DEFAULT_MAX_LOG_FILES = 5
 DEFAULT_RAG_INCLUDE_DIRS: tuple[str, ...] = ("src", "tests")
 DEFAULT_RAG_INCLUDE_FILES: tuple[str, ...] = ("docs/SYSTEM_REFERENCE.md", "AGENTS.md")
@@ -209,3 +214,24 @@ def load_project_profile(profiles_dir: Path, project_name: str) -> ProjectProfil
         rag_include_dirs=rag_include_dirs,
         rag_include_files=rag_include_files,
     )
+
+
+def default_profile_path(profiles_dir: Path = DEFAULT_PROFILES_DIR) -> Path:
+    """Return the ``SDLC_RAG_PROFILE`` path, or the bundled example profile when it is unset."""
+    raw = os.environ.get(PROFILE_ENV_VAR, "").strip()
+    if not raw:
+        return Path(profiles_dir) / f"{DEFAULT_PROJECT}.yaml"
+    return REPO_ROOT / Path(raw).expanduser()
+
+
+def resolve_project_profile(
+    project: str | None = None,
+    *,
+    profiles_dir: Path = DEFAULT_PROFILES_DIR,
+) -> ProjectProfile:
+    """Load ``project`` from ``profiles_dir``, or the default profile if it is empty or named."""
+    default = default_profile_path(profiles_dir)
+    name = (project or "").strip()
+    if name in ("", default.stem):
+        return load_project_profile(default.parent, default.stem)
+    return load_project_profile(profiles_dir, name)

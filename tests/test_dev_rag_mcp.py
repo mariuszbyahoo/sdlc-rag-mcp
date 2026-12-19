@@ -18,7 +18,7 @@ from sdlc_rag_mcp.rag.indexer import IndexStats
 from sdlc_rag_mcp.rag.store import SearchResult
 from sdlc_rag_mcp.runbook import RunbookStore
 from server import SdlcRagService, create_mcp_server
-from tests.fakes import FakeFastMCP, FakeGeminiClient
+from tests.fakes import CleanServerEnvMixin, FakeFastMCP, FakeGeminiClient
 
 
 class _FakeIndexer:
@@ -41,7 +41,7 @@ class _FakeRetriever:
         return list(self._results)
 
 
-class TestDevRagMcpTools(unittest.TestCase):
+class TestDevRagMcpTools(CleanServerEnvMixin, unittest.TestCase):
     def test_registers_three_rag_tools_per_project_and_isolates_configs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

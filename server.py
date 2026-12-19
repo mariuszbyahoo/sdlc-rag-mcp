@@ -22,7 +22,12 @@ from sdlc_rag_mcp.autofix import (
     DiagnosticsPlugin,
     VerificationPlugin,
 )
-from sdlc_rag_mcp.config import ProjectProfile, load_project_profile
+from sdlc_rag_mcp.config import (
+    DEFAULT_PROFILES_DIR,
+    ProjectProfile,
+    default_profile_path,
+    resolve_project_profile,
+)
 from sdlc_rag_mcp.db_auditor import run_readonly_audit
 from sdlc_rag_mcp.domain_playbook import (
     DEFAULT_PLAYBOOK_PATH,
@@ -30,6 +35,7 @@ from sdlc_rag_mcp.domain_playbook import (
 )
 from sdlc_rag_mcp.gemini_client import GeminiTriageClient, GeminiTriageError
 from sdlc_rag_mcp.log_parser import ParsedErrorGroup, parse_and_group_logs
+from sdlc_rag_mcp.plugins import load_plugins
 from sdlc_rag_mcp.rag.config import DevRagConfig
 from sdlc_rag_mcp.rag.indexer import ProjectIndexer
 from sdlc_rag_mcp.rag.log_analyzer import format_log_summary, summarize_log_issues as analyze_log_issues
@@ -40,8 +46,6 @@ from sdlc_rag_mcp.run_report import parse_run_report
 from sdlc_rag_mcp.runbook import RunbookStore
 
 MCP_SERVER_NAME = "sdlc-rag-mcp"
-DEFAULT_PROJECT = "example"
-DEFAULT_PROFILES_DIR = _REPO_ROOT / "profiles"
 DEFAULT_RUNBOOK_DB_PATH = _REPO_ROOT / ".cache" / "runbook.db"
 DEFAULT_CHROMA_DIR = _REPO_ROOT / ".cache" / "dev_rag_chroma"
 
@@ -102,8 +106,13 @@ class SdlcRagService:
         self._rag_retriever_factory = rag_retriever_factory
         self._rag_stores: dict[str, ChromaDevStore] = {}
 
-    def _load_profile(self, project: str) -> ProjectProfile:
-        return load_project_profile(self._profiles_dir, project)
+    @property
+    def default_project(self) -> str:
+        """Name of the project used when a tool call does not pass one."""
+        return default_profile_path(self._profiles_dir).stem
+
+    def _load_profile(self, project: str | None) -> ProjectProfile:
+        return resolve_project_profile(project, profiles_dir=self._profiles_dir)
 
     def _build_rag_config(self, profile: ProjectProfile) -> DevRagConfig:
         return DevRagConfig.from_profile(profile, chroma_dir=self._chroma_dir)
@@ -303,7 +312,7 @@ class SdlcRagService:
         )
         return runner.run()
 
-    def get_run_report(self, project: str = DEFAULT_PROJECT, log_file: str = "latest") -> str:
+    def get_run_report(self, project: str | None = None, log_file: str = "latest") -> str:
         """Deterministically parse a project run log into a compact JSON report."""
         profile = self._load_profile(project)
         report = parse_run_report(profile.logs_dir, log_file=log_file)
@@ -314,7 +323,7 @@ class SdlcRagService:
         domain: str,
         requires_login: bool | None = None,
         note: str = "",
-        project: str = DEFAULT_PROJECT,
+        project: str | None = None,
     ) -> str:
         """Persist a redacted per-domain playbook hint into ``.cache/domain_playbooks.json``."""
         profile = self._load_profile(project)
@@ -353,8 +362,9 @@ def create_mcp_server(
     service: SdlcRagService | None = None,
     fastmcp_cls: type[Any] | None = None,
 ) -> Any:
-    """Create and configure the ``sdlc-rag-mcp`` server with its SDLC RAG & SRE tools."""
+    """Create and configure the ``sdlc-rag-mcp`` server with its SDLC RAG & SRE tools and plugins."""
     active_service = service or SdlcRagService()
+    default_project = active_service.default_project
     server_cls = fastmcp_cls if fastmcp_cls is not None else _resolve_mcp_server_class()
     mcp = server_cls(MCP_SERVER_NAME)
 
@@ -458,7 +468,7 @@ def create_mcp_server(
         )
 
     @mcp.tool()
-    def get_run_report(project: str = DEFAULT_PROJECT, log_file: str = "latest") -> str:
+    def get_run_report(project: str = default_project, log_file: str = "latest") -> str:
         """Deterministically parse a project run log into a compact JSON report."""
         return active_service.get_run_report(project=project, log_file=log_file)
 
@@ -467,7 +477,7 @@ def create_mcp_server(
         domain: str,
         requires_login: bool | None = None,
         note: str = "",
-        project: str = DEFAULT_PROJECT,
+        project: str = default_project,
     ) -> str:
         """Record a redacted per-domain hint in the local domain playbook."""
         return active_service.record_domain_hint(
@@ -477,6 +487,7 @@ def create_mcp_server(
             project=project,
         )
 
+    load_plugins(mcp)
     return mcp
 
 

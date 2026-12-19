@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from sdlc_rag_mcp.log_parser import ParsedErrorGroup
 from sdlc_rag_mcp.runbook import RunbookEntry
+
+
+class CleanServerEnvMixin:
+    """Hide the developer's plugin settings from a test and undo any ``.env`` loading it triggers."""
+
+    def setUp(self) -> None:
+        super().setUp()  # type: ignore[misc]
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)  # type: ignore[attr-defined]
+        for name in ("SDLC_RAG_PLUGINS", "SDLC_RAG_PROFILE"):
+            os.environ.pop(name, None)
 
 
 class FakeFastMCP:
